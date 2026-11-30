@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod download;
 pub mod encoder;
 pub mod eta;
+pub mod export_pipeline;
 pub mod hardware;
 pub mod installer;
 pub mod jobs;
@@ -103,6 +104,12 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::save_composition,
             commands::generate_project_thumbnails,
             commands::cancel_project_thumbnails,
+            commands::start_export_job,
+            commands::retry_export_job,
+            commands::open_export_folder,
+            commands::play_exported_file,
+            commands::get_export_output_dir,
+            commands::list_export_jobs,
             dev_commands::dev_get_system_info,
             dev_commands::dev_reset_workspace,
             dev_commands::dev_run_fake_sidecar,
@@ -173,6 +180,12 @@ pub fn export_typescript_bindings() -> Result<(), String> {
             commands::save_composition,
             commands::generate_project_thumbnails,
             commands::cancel_project_thumbnails,
+            commands::start_export_job,
+            commands::retry_export_job,
+            commands::open_export_folder,
+            commands::play_exported_file,
+            commands::get_export_output_dir,
+            commands::list_export_jobs,
         ]);
     let bindings_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/bindings.ts");
@@ -263,6 +276,12 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::save_composition,
             commands::generate_project_thumbnails,
             commands::cancel_project_thumbnails,
+            commands::start_export_job,
+            commands::retry_export_job,
+            commands::open_export_folder,
+            commands::play_exported_file,
+            commands::get_export_output_dir,
+            commands::list_export_jobs,
         ])
 }
 

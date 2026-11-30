@@ -2063,6 +2063,352 @@ pub fn retry_job(app: tauri::AppHandle, job_id: String) -> Result<JobRecord, App
     Ok(job)
 }
 
+// ---------------------------------------------------------------------------
+// Export pipeline commands (M1.7)
+// ---------------------------------------------------------------------------
+
+/// Default export output directory: `%USERPROFILE%\Videos\ClipperHelper`.
+fn default_export_output_dir() -> Result<PathBuf, AppCommandError> {
+    let user_profile = std::env::var("USERPROFILE").map_err(|_| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Gagal menemukan folder pengguna.".to_string(),
+            "USERPROFILE env var not set".to_string(),
+        )
+    })?;
+    let videos_dir = PathBuf::from(user_profile).join("Videos");
+    if !videos_dir.is_dir() {
+        // Fallback: try USERPROFILE directly if Videos doesn't exist
+        tracing::warn!("Videos directory not found, will create under USERPROFILE\\Videos");
+    }
+    Ok(videos_dir.join("ClipperHelper"))
+}
+
+/// Starts an export job for `project_id`. Returns the `JobRecord` synchronously;
+/// the render runs in a background task emitting `JobEventPayload` events.
+#[tauri::command]
+#[specta::specta]
+pub fn start_export_job(
+    app: tauri::AppHandle,
+    project_id: String,
+    output_dir: Option<String>,
+) -> Result<JobRecord, AppCommandError> {
+    use crate::composition::canonicalize_and_hash;
+    use crate::jobs::compute_export_idempotency_key;
+
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let coordinator = app
+        .try_state::<JobCoordinator>()
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+
+    // 1. Load project
+    let project = ProjectRepo::new(&store)
+        .get(&project_id)
+        .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?
+        .ok_or_else(|| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                "Proyek tidak ditemukan.".to_string(),
+                "Project not found for start_export_job".to_string(),
+            )
+        })?;
+
+    // 2. Load and validate composition
+    let comp_json = load_project_composition_string(&ws_root, &store, &project)?;
+    let composition: CompositionV1 = serde_json::from_str(&comp_json).map_err(|e| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Komposisi tidak valid.".to_string(),
+            format!("Failed to parse composition: {}", e),
+        )
+    })?;
+    let (_, comp_hash) = canonicalize_and_hash(&composition).map_err(|e| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Gagal memproses komposisi.".to_string(),
+            format!("canonicalize_and_hash failed: {}", e),
+        )
+    })?;
+
+    // 3. Determine output directory
+    let resolved_output_dir = match output_dir {
+        Some(ref dir) if !dir.trim().is_empty() => {
+            let p = PathBuf::from(dir.trim());
+            // Basic validation: must be absolute
+            if !p.is_absolute() {
+                return Err(AppCommandError::simple(
+                    "E_RENDER_FAILED",
+                    "Folder output harus berupa path absolut.".to_string(),
+                    "Output dir must be absolute".to_string(),
+                ));
+            }
+            p
+        }
+        _ => default_export_output_dir()?,
+    };
+
+    // 4. Verify source exists in composition
+    let _source = composition.sources.first().ok_or_else(|| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Tidak ada sumber dalam komposisi.".to_string(),
+            "No sources in composition".to_string(),
+        )
+    })?;
+    // Assume audio present (the composition would indicate no-audio if needed)
+    let source_has_audio = true;
+
+    // 5. Begin export job via coordinator
+    let idempotency_key = compute_export_idempotency_key(&project.id, &comp_hash);
+    let disposition = coordinator
+        .begin_export(&store, &project.id, &idempotency_key)
+        .map_err(|e| {
+            let code = e.error_code();
+            let msg = security::redact_sensitive_text(&e.to_string());
+            AppCommandError::simple(code, msg.clone(), msg)
+        })?;
+
+    match disposition {
+        StartJobDisposition::ReusedExisting { job } => Ok(job),
+        StartJobDisposition::Started { job, token } => {
+            spawn_export_pipeline_task(
+                &app,
+                ws_root,
+                store,
+                coordinator,
+                job.clone(),
+                project,
+                composition,
+                comp_hash,
+                resolved_output_dir,
+                source_has_audio,
+                token,
+            );
+            Ok(job)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_export_pipeline_task(
+    app: &tauri::AppHandle,
+    ws_root: PathBuf,
+    store: LocalStore,
+    coordinator: JobCoordinator,
+    job: JobRecord,
+    project: ProjectRecord,
+    composition: CompositionV1,
+    composition_hash: String,
+    output_dir: PathBuf,
+    source_has_audio: bool,
+    cancel_token: CancellationToken,
+) {
+    use crate::export_pipeline::{execute_export_job, ExportRunParams, FakeTicketProvider};
+
+    let app_handle = app.clone();
+    let hw_profile = hardware::probe_hardware_profile();
+    let device_profile = hw_profile.device_profile_key();
+
+    tauri::async_runtime::spawn(async move {
+        let sink: Arc<dyn Fn(JobEventPayload) + Send + Sync> = Arc::new(move |payload| {
+            let _ = payload.emit(&app_handle);
+        });
+        let _ = execute_export_job(ExportRunParams {
+            ws_root,
+            store,
+            coordinator,
+            job,
+            project,
+            composition,
+            composition_hash,
+            hw_profile,
+            device_profile,
+            output_dir,
+            cancel_token,
+            event_sink: sink,
+            extra_sidecar_env: Vec::new(),
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio,
+        })
+        .await;
+    });
+}
+
+/// Retries a failed/cancelled/interrupted export job.
+#[tauri::command]
+#[specta::specta]
+pub fn retry_export_job(
+    app: tauri::AppHandle,
+    job_id: String,
+) -> Result<JobRecord, AppCommandError> {
+    use crate::composition::canonicalize_and_hash;
+
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let coordinator = app
+        .try_state::<JobCoordinator>()
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+
+    let (job, token) = coordinator.retry_export(&store, &job_id).map_err(|e| {
+        let msg = security::redact_sensitive_text(&e.to_string());
+        AppCommandError::simple(e.error_code(), msg.clone(), msg)
+    })?;
+
+    let project = ProjectRepo::new(&store)
+        .get(&job.project_id)
+        .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?
+        .ok_or_else(|| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                "Proyek tidak ditemukan untuk mengulangi ekspor.".to_string(),
+                "Project not found for retry_export_job".to_string(),
+            )
+        })?;
+
+    let comp_json = load_project_composition_string(&ws_root, &store, &project)?;
+    let composition: CompositionV1 = serde_json::from_str(&comp_json).map_err(|e| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Komposisi tidak valid.".to_string(),
+            format!("Failed to parse composition for retry: {}", e),
+        )
+    })?;
+    let (_, comp_hash) = canonicalize_and_hash(&composition).map_err(|e| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Gagal memproses komposisi.".to_string(),
+            format!("canonicalize_and_hash failed: {}", e),
+        )
+    })?;
+
+    let output_dir = default_export_output_dir()?;
+
+    spawn_export_pipeline_task(
+        &app,
+        ws_root,
+        store,
+        coordinator,
+        job.clone(),
+        project,
+        composition,
+        comp_hash,
+        output_dir,
+        true, // assume audio present
+        token,
+    );
+    Ok(job)
+}
+
+/// Opens the export output folder in Windows Explorer.
+/// Restricted to the configured output directory only (AGENTS.md §7: validated input).
+#[tauri::command]
+#[specta::specta]
+pub fn open_export_folder(
+    app: tauri::AppHandle,
+    folder_path: String,
+) -> Result<(), AppCommandError> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let requested = PathBuf::from(&folder_path);
+    let allowed = default_export_output_dir()?;
+
+    // Validate: must be the configured output dir or a child of it
+    let canonical_requested = std::fs::canonicalize(&requested).unwrap_or(requested.clone());
+    let canonical_allowed = std::fs::canonicalize(&allowed).unwrap_or(allowed.clone());
+    if !canonical_requested.starts_with(&canonical_allowed) {
+        return Err(AppCommandError::simple(
+            "E_UNKNOWN",
+            "Folder tidak diizinkan.".to_string(),
+            format!(
+                "Requested folder not under allowed output dir: {}",
+                security::redact_sensitive_text(&folder_path)
+            ),
+        ));
+    }
+
+    if !requested.is_dir() {
+        let _ = std::fs::create_dir_all(&requested);
+    }
+
+    app.opener()
+        .open_path(requested.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                format!("Gagal membuka folder: {}", e),
+                security::redact_sensitive_text(&e.to_string()),
+            )
+        })
+}
+
+/// Opens the exported file in the user's default video player.
+/// Restricted to files inside the configured export output directory (AGENTS.md §7).
+#[tauri::command]
+#[specta::specta]
+pub fn play_exported_file(app: tauri::AppHandle, file_path: String) -> Result<(), AppCommandError> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let requested = PathBuf::from(&file_path);
+    let allowed = default_export_output_dir()?;
+
+    // Validate: must be inside the allowed output dir
+    let canonical_requested = std::fs::canonicalize(&requested).unwrap_or(requested.clone());
+    let canonical_allowed = std::fs::canonicalize(&allowed).unwrap_or(allowed.clone());
+    if !canonical_requested.starts_with(&canonical_allowed) {
+        return Err(AppCommandError::simple(
+            "E_UNKNOWN",
+            "File tidak diizinkan untuk dibuka.".to_string(),
+            format!(
+                "Requested file not under allowed output dir: {}",
+                security::redact_sensitive_text(&file_path)
+            ),
+        ));
+    }
+
+    if !requested.is_file() {
+        return Err(AppCommandError::simple(
+            "E_UNKNOWN",
+            "File ekspor tidak ditemukan.".to_string(),
+            "Exported file does not exist".to_string(),
+        ));
+    }
+
+    app.opener()
+        .open_path(requested.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                format!("Gagal membuka file: {}", e),
+                security::redact_sensitive_text(&e.to_string()),
+            )
+        })
+}
+
+/// Returns the default export output directory path.
+#[tauri::command]
+#[specta::specta]
+pub fn get_export_output_dir() -> Result<String, AppCommandError> {
+    let dir = default_export_output_dir()?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// Lists export jobs for a project (filtered by kind = "export").
+#[tauri::command]
+#[specta::specta]
+pub fn list_export_jobs(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> Result<Vec<JobRecord>, AppCommandError> {
+    let (_, store, _) = deps_from_app(&app)?;
+    let repo = JobRepo::new(&store);
+    let all = repo.list_for_project(&project_id, 50).map_err(|e| {
+        let msg = security::redact_sensitive_text(&e.to_string());
+        AppCommandError::simple("E_UNKNOWN", msg.clone(), msg)
+    })?;
+    Ok(all.into_iter().filter(|j| j.kind == "export").collect())
+}
+
 /// Metadata and validated workspace-relative playable paths returned to Editor v1.
 /// Never exposes arbitrary/unvalidated OS paths or accepts raw paths from the frontend.
 #[derive(Serialize, Deserialize, Type, Debug, Clone)]

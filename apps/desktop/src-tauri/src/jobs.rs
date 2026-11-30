@@ -21,6 +21,7 @@ pub const PROGRESS_COALESCE_INTERVAL: Duration = Duration::from_millis(250);
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
 
 pub const JOB_KIND_GENERATE: &str = "generate";
+pub const JOB_KIND_EXPORT: &str = "export";
 
 /// Generate pipeline stage IDs per `PROGRESS_AND_ETA §2.1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -58,6 +59,60 @@ impl GenerateStageId {
             GenerateStageId::PreparePreview => "media_seconds",
             GenerateStageId::Build => "steps",
         }
+    }
+}
+
+/// Export pipeline stage IDs per `PROGRESS_AND_ETA §2.2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportStageId {
+    Render,
+    Verify,
+    Finalize,
+}
+
+impl ExportStageId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExportStageId::Render => "render",
+            ExportStageId::Verify => "verify",
+            ExportStageId::Finalize => "finalize",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            ExportStageId::Render => "job.stage.render",
+            ExportStageId::Verify => "job.stage.verify",
+            ExportStageId::Finalize => "job.stage.finalize",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            ExportStageId::Render => "media_seconds",
+            ExportStageId::Verify => "steps",
+            ExportStageId::Finalize => "steps",
+        }
+    }
+}
+
+/// Computes overall percent for export: Render 0–90%, Verify 90–98%, Finalize 98–100%.
+pub fn compute_export_overall_percent(stage: ExportStageId, stage_fraction: f64) -> f64 {
+    let f = stage_fraction.clamp(0.0, 1.0);
+    let pct = match stage {
+        ExportStageId::Render => 90.0 * f,
+        ExportStageId::Verify => 90.0 + 8.0 * f,
+        ExportStageId::Finalize => 98.0 + 2.0 * f,
+    };
+    pct.clamp(0.0, 100.0)
+}
+
+pub fn export_stage_index_and_count(stage: ExportStageId) -> (u32, u32) {
+    match stage {
+        ExportStageId::Render => (0, 3),
+        ExportStageId::Verify => (1, 3),
+        ExportStageId::Finalize => (2, 3),
     }
 }
 
@@ -176,6 +231,14 @@ pub fn compute_generate_idempotency_key(
         format_selector,
         handle_seconds
     );
+    hasher.update(input.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Compute stable export idempotency key from `(project_id, composition_hash)`.
+pub fn compute_export_idempotency_key(project_id: &str, composition_hash: &str) -> String {
+    let mut hasher = Sha256::new();
+    let input = format!("export|{}|{}", project_id, composition_hash);
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
 }
@@ -399,6 +462,8 @@ impl JobEventTracker {
 #[derive(Debug, Clone)]
 struct ActiveJobEntry {
     job_id: String,
+    /// Stored for diagnostics / future multi-slot logging; not read in hot paths.
+    #[allow(dead_code)]
     kind: String,
     idempotency_key: String,
     cancel_token: CancellationToken,
@@ -419,6 +484,7 @@ pub enum StartJobDisposition {
 #[derive(Default)]
 struct CoordinatorInner {
     active_generate: Option<ActiveJobEntry>,
+    active_export: Option<ActiveJobEntry>,
 }
 
 /// Thread-safe coordinator guaranteeing single-generate concurrency, idempotency, cancellation,
@@ -577,6 +643,106 @@ impl JobCoordinator {
         Ok((retried, token))
     }
 
+    /// Attempts to start an `export` job for `(project_id, idempotency_key)`.
+    ///
+    /// Export runs in its own active slot, independent of `generate`.
+    pub fn begin_export(
+        &self,
+        store: &LocalStore,
+        project_id: &str,
+        idempotency_key: &str,
+    ) -> Result<StartJobDisposition, JobError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| StoreError::Internal("JobCoordinator mutex poisoned".to_string()))?;
+        let repo = JobRepo::new(store);
+
+        if let Some(active) = guard.active_export.as_ref() {
+            if active.idempotency_key == idempotency_key {
+                if let Some(existing) = repo.get(&active.job_id)? {
+                    return Ok(StartJobDisposition::ReusedExisting { job: existing });
+                }
+            }
+            return Err(JobError::Busy {
+                active_job_id: active.job_id.clone(),
+            });
+        }
+
+        // Also check DB for stale active export row
+        if let Some(db_active) = repo.find_active_by_kind(JOB_KIND_EXPORT)? {
+            if db_active.idempotency_key.as_deref() == Some(idempotency_key) {
+                return Ok(StartJobDisposition::ReusedExisting { job: db_active });
+            }
+            return Err(JobError::Busy {
+                active_job_id: db_active.id,
+            });
+        }
+
+        let job = repo.create_queued(
+            project_id,
+            JOB_KIND_EXPORT,
+            ExportStageId::Render.as_str(),
+            Some(idempotency_key),
+        )?;
+        let token = CancellationToken::new();
+        guard.active_export = Some(ActiveJobEntry {
+            job_id: job.id.clone(),
+            kind: JOB_KIND_EXPORT.to_string(),
+            idempotency_key: idempotency_key.to_string(),
+            cancel_token: token.clone(),
+        });
+
+        Ok(StartJobDisposition::Started { job, token })
+    }
+
+    /// Prepares an existing `failed` / `cancelled` / `interrupted` export job for retry.
+    pub fn retry_export(
+        &self,
+        store: &LocalStore,
+        job_id: &str,
+    ) -> Result<(JobRecord, CancellationToken), JobError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| StoreError::Internal("JobCoordinator mutex poisoned".to_string()))?;
+
+        if let Some(active) = guard.active_export.as_ref() {
+            return Err(JobError::Busy {
+                active_job_id: active.job_id.clone(),
+            });
+        }
+
+        let repo = JobRepo::new(store);
+        let existing = repo
+            .get(job_id)?
+            .ok_or_else(|| JobError::NotFound(job_id.to_string()))?;
+
+        if existing.kind != JOB_KIND_EXPORT {
+            return Err(JobError::NotRetryable(format!(
+                "Unsupported job kind '{}'",
+                existing.kind
+            )));
+        }
+        if !matches!(
+            existing.status.as_str(),
+            "failed" | "cancelled" | "interrupted"
+        ) {
+            return Err(JobError::NotRetryable(existing.status));
+        }
+
+        let retried = repo.prepare_retry(job_id, ExportStageId::Render.as_str())?;
+        let token = CancellationToken::new();
+        guard.active_export = Some(ActiveJobEntry {
+            job_id: retried.id.clone(),
+            kind: retried.kind.clone(),
+            idempotency_key: retried.idempotency_key.clone().unwrap_or_default(),
+            cancel_token: token.clone(),
+        });
+
+        Ok((retried, token))
+    }
+
     /// Triggers cancellation on an active job's `CancellationToken` (and marks queued jobs cancelled).
     pub fn cancel_job(
         &self,
@@ -595,6 +761,16 @@ impl JobCoordinator {
                 let _ = JobRepo::new(store).mark_cancelled(job_id, "cancelled", None);
                 cleanup_job_temp_dir(ws_root, job_id);
                 guard.active_generate = None;
+                return Ok(true);
+            }
+        }
+
+        if let Some(active) = guard.active_export.as_ref() {
+            if active.job_id == job_id {
+                active.cancel_token.cancel();
+                let _ = JobRepo::new(store).mark_cancelled(job_id, "cancelled", None);
+                cleanup_job_temp_dir(ws_root, job_id);
+                guard.active_export = None;
                 return Ok(true);
             }
         }
@@ -618,18 +794,32 @@ impl JobCoordinator {
         if let Ok(mut guard) = self.inner.lock() {
             if let Some(active) = guard.active_generate.as_ref() {
                 if active.job_id == job_id {
-                    let _ = active.kind.as_str();
                     guard.active_generate = None;
+                    return;
+                }
+            }
+            if let Some(active) = guard.active_export.as_ref() {
+                if active.job_id == job_id {
+                    guard.active_export = None;
                 }
             }
         }
     }
 
     pub fn active_job_id(&self) -> Option<String> {
+        self.inner.lock().ok().and_then(|g| {
+            g.active_generate
+                .as_ref()
+                .or(g.active_export.as_ref())
+                .map(|a| a.job_id.clone())
+        })
+    }
+
+    pub fn active_export_job_id(&self) -> Option<String> {
         self.inner
             .lock()
             .ok()
-            .and_then(|g| g.active_generate.as_ref().map(|a| a.job_id.clone()))
+            .and_then(|g| g.active_export.as_ref().map(|a| a.job_id.clone()))
     }
 }
 
