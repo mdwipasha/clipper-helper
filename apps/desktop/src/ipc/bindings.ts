@@ -594,6 +594,77 @@ export const commands = {
       else return { status: 'error', error: e as any };
     }
   },
+  /**
+   * Estimates pre-start caption transcription ETA range for the saved composition's timeline.
+   */
+  async estimateCaptionsEta(
+    projectId: string,
+    clipDurationSecs: number | null
+  ): Promise<Result<CaptionsEtaPreview, AppCommandError>> {
+    try {
+      return {
+        status: 'ok',
+        data: await TAURI_INVOKE('estimate_captions_eta', { projectId, clipDurationSecs }),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
+  /**
+   * Starts (or idempotently reuses) the local whisper.cpp captions pipeline job for `project_id`.
+   */
+  async startCaptionsJob(
+    projectId: string,
+    language: string | null
+  ): Promise<Result<JobRecord, AppCommandError>> {
+    try {
+      return {
+        status: 'ok',
+        data: await TAURI_INVOKE('start_captions_job', { projectId, language }),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
+  /**
+   * Loads the latest cached `SourceTranscript` (SOURCE-timeline words + coverage) for `project_id`.
+   */
+  async getProjectTranscript(
+    projectId: string
+  ): Promise<Result<SourceTranscript | null, AppCommandError>> {
+    try {
+      return { status: 'ok', data: await TAURI_INVOKE('get_project_transcript', { projectId }) };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
+  /**
+   * Renders a 5-second accurate preview MP4 using the real `render.rs` + FFmpeg + `ass` pipeline
+   * ("Pratinjau akurat" in CaptionPanel) so users can inspect exact libass typography, safe zones,
+   * and DTW/phrase animation parity before running a full export.
+   */
+  async previewCaptionsClip(
+    projectId: string,
+    compositionJson: string,
+    startOutputMs: number | null
+  ): Promise<Result<PreviewCaptionsClipOutcome, AppCommandError>> {
+    try {
+      return {
+        status: 'ok',
+        data: await TAURI_INVOKE('preview_captions_clip', {
+          projectId,
+          compositionJson,
+          startOutputMs,
+        }),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
 };
 
 /** user-defined events **/
@@ -645,6 +716,17 @@ export type CapabilityReportView = {
   ffmpeg: FfmpegCapabilities | null;
 };
 export type CapabilityStatus = 'pass' | 'warn' | 'fail';
+export type CaptionsEtaPreview = {
+  clipAudioSeconds: number;
+  modelId: string;
+  seconds: number;
+  lowSeconds: number;
+  highSeconds: number;
+  confidence: EtaConfidence;
+  source: EtaSource;
+  downgradeSuggested: boolean;
+  suggestedLighterModel: string | null;
+};
 export type ComponentActionOutcome = {
   ok: boolean;
   component: string;
@@ -802,6 +884,8 @@ export type ErrorEventRow = {
   app_version: string;
   component_versions_json: string;
 };
+export type EtaConfidence = 'low' | 'medium' | 'high';
+export type EtaSource = 'prior_range' | 'calibrated_stats';
 export type FfmpegCapabilities = {
   ffmpeg_version: string;
   ffprobe_version: string;
@@ -910,6 +994,13 @@ export type ManifestOverview = {
   components: ManifestComponentItem[];
 };
 export type ManifestUrlConfig = { url: string; sig_url: string; can_override_in_ui: boolean };
+export type PreviewCaptionsClipOutcome = {
+  relPath: string;
+  absPath: string;
+  startMs: number;
+  durationMs: number;
+  encoderUsed: string;
+};
 /**
  * Preview bridge configuration and range limits exposed to the frontend.
  */
@@ -1056,6 +1147,29 @@ export type SettingsPatch = {
   speech_model_selection: string | null;
   dismiss_speech_downgrade: boolean | null;
 };
+export type SourceTranscript = {
+  schemaVersion: number;
+  projectId: string;
+  sourceId: string;
+  model: string;
+  language: string;
+  dtwPreset: string | null;
+  cacheKey: string;
+  /**
+   * Merged inclusive-like `[start_ms, end_ms]` ranges covered cleanly in SOURCE time.
+   */
+  coverage: [number, number][];
+  words: SourceTranscriptWord[];
+  diagnostics: TranscriptDiagnostics;
+  createdAt: number;
+};
+export type SourceTranscriptWord = {
+  id: string;
+  t0: number;
+  t1: number;
+  text: string;
+  timingSource: string;
+};
 export type SpeechModel = 'tiny' | 'base' | 'small-q5_1' | 'small' | 'medium';
 export type SpeechModelOptionInfo = {
   id: string;
@@ -1090,6 +1204,16 @@ export type ThumbnailProgressEvent = {
   eta_seconds: number | null;
   done_secs: number;
   total_secs: number;
+};
+export type TranscriptDiagnostics = {
+  totalTextTokens: number;
+  dtwValidTokens: number;
+  dtwRatio: number;
+  dtwSelfCheckPassed: boolean;
+  blocklistRemoved: number;
+  loopsCollapsed: number;
+  measuredRtf: number;
+  downgradeSuggested: boolean;
 };
 export type VerifyRepairOutcome = {
   component: string;

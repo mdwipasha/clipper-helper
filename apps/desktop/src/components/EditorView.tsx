@@ -1,5 +1,13 @@
 import { SupportedLocale, t } from '@clipper-helper/i18n';
-import { Composition, CompositionSchema, Rect } from '@clipper-helper/shared';
+import {
+  clampSafeOffsetYPct,
+  Composition,
+  CompositionSchema,
+  effectiveCaptionAnimation,
+  groupCaptionWordsIntoCues,
+  Rect,
+  SourceTranscriptSchema,
+} from '@clipper-helper/shared';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import {
   MouseEvent as ReactMouseEvent,
@@ -25,6 +33,7 @@ import {
   getTrimBounds,
   markEditorSaved,
   redoEditorCommand,
+  syncTranscriptAndCaptionsFromBackend,
   undoEditorCommand,
 } from '../editor/editorState';
 import {
@@ -35,14 +44,17 @@ import {
 } from '../editor/frameMath';
 import {
   AppCommandError,
+  CaptionsEtaPreview,
   commands,
   events,
   JobEventPayload,
   JobRecord,
+  PreviewCaptionsClipOutcome,
   ProjectMediaInfo,
   ProjectRecord,
   ThumbnailProgressEvent,
 } from '../ipc/bindings';
+import { EditorCaptionPanel } from './EditorCaptionPanel';
 import { EditorTimeline, FilmstripStatus } from './EditorTimeline';
 import { ErrorBanner, toErrorBannerModel } from './ErrorBanner';
 import { estimateExportOutputSizeBytes, ExportPanel, ExportPanelMode } from './ExportPanel';
@@ -126,6 +138,17 @@ export function EditorView({
   const [exportBusyError, setExportBusyError] = useState<AppCommandError | null>(null);
   const [exportHistory, setExportHistory] = useState<JobRecord[]>([]);
 
+  // Right-side panel tab + Captions state (M1.6)
+  const [activeTab, setActiveTab] = useState<'frame' | 'captions'>('frame');
+  const [captionsEtaPreview, setCaptionsEtaPreview] = useState<CaptionsEtaPreview | null>(null);
+  const [captionJob, setCaptionJob] = useState<JobRecord | null>(null);
+  const [captionLiveEvent, setCaptionLiveEvent] = useState<JobEventPayload | null>(null);
+  const [captionBusyError, setCaptionBusyError] = useState<AppCommandError | null>(null);
+  const [accuratePreviewLoading, setAccuratePreviewLoading] = useState<boolean>(false);
+  const [accuratePreviewOutcome, setAccuratePreviewOutcome] =
+    useState<PreviewCaptionsClipOutcome | null>(null);
+  const [accuratePreviewError, setAccuratePreviewError] = useState<AppCommandError | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overviewContainerRef = useRef<HTMLDivElement | null>(null);
@@ -171,14 +194,30 @@ export function EditorView({
         setLoading(false);
         return;
       }
-      const initial = createEditorState(parsedComp.data, {
-        fps: { num: info.fps_num, den: info.fps_den },
-        sourceWidth: info.width,
-        sourceHeight: info.height,
-        sourceDurationMs: info.duration_ms,
-        minClipMs: DEFAULT_MIN_CLIP_MS,
-        maxClipMs: Math.max(1000, info.max_clip_seconds * 1000),
-      });
+      let loadedTranscript = null;
+      if (typeof commands.getProjectTranscript === 'function') {
+        try {
+          const trRes = await commands.getProjectTranscript(project.id);
+          if (trRes.status === 'ok' && trRes.data) {
+            const parsedTr = SourceTranscriptSchema.safeParse(trRes.data);
+            if (parsedTr.success) loadedTranscript = parsedTr.data;
+          }
+        } catch {
+          loadedTranscript = null;
+        }
+      }
+      const initial = createEditorState(
+        parsedComp.data,
+        {
+          fps: { num: info.fps_num, den: info.fps_den },
+          sourceWidth: info.width,
+          sourceHeight: info.height,
+          sourceDurationMs: info.duration_ms,
+          minClipMs: DEFAULT_MIN_CLIP_MS,
+          maxClipMs: Math.max(1000, info.max_clip_seconds * 1000),
+        },
+        loadedTranscript
+      );
       setEditorState(initial);
       const trim = getTrimBounds(initial.composition);
       mediaTimeSecRef.current = trim.inMs / 1000;
@@ -224,7 +263,7 @@ export function EditorView({
     };
   }, [project.id]);
 
-  // Listen for export job events
+  // Listen for export & captions job events
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -232,6 +271,50 @@ export function EditorView({
       events.jobEventPayload
         .listen((ev) => {
           if (disposed || ev.payload.projectId !== project.id) return;
+          if (ev.payload.kind === 'captions') {
+            setCaptionLiveEvent(ev.payload);
+            const cState = ev.payload.state;
+            setCaptionJob((prev) =>
+              prev && prev.id === ev.payload.jobId
+                ? {
+                    ...prev,
+                    status: cState,
+                    stage: ev.payload.stage.id,
+                    error_code: ev.payload.error?.code ?? prev.error_code,
+                  }
+                : prev
+            );
+            if (cState === 'succeeded') {
+              void Promise.all([
+                commands.getProjectMedia(project.id),
+                typeof commands.getProjectTranscript === 'function'
+                  ? commands.getProjectTranscript(project.id)
+                  : Promise.resolve({ status: 'ok' as const, data: null }),
+              ])
+                .then(([mediaRes, trRes]) => {
+                  if (disposed || mediaRes.status !== 'ok') return;
+                  const parsedComp = CompositionSchema.safeParse(
+                    JSON.parse(mediaRes.data.composition_json) as unknown
+                  );
+                  if (!parsedComp.success) return;
+                  const parsedTr =
+                    trRes.status === 'ok' && trRes.data
+                      ? SourceTranscriptSchema.safeParse(trRes.data)
+                      : null;
+                  setEditorState((prev) =>
+                    prev
+                      ? syncTranscriptAndCaptionsFromBackend(
+                          prev,
+                          parsedComp.data,
+                          parsedTr && parsedTr.success ? parsedTr.data : prev.transcript
+                        )
+                      : prev
+                  );
+                })
+                .catch(() => undefined);
+            }
+            return;
+          }
           if (ev.payload.kind !== 'export') return;
           setExportLiveEvent(ev.payload);
           const state = ev.payload.state;
@@ -1040,6 +1123,103 @@ export function EditorView({
     [exportDurationMs]
   );
 
+  // Refresh pre-start caption ETA preview when trim duration or active tab changes
+  useEffect(() => {
+    if (typeof commands.estimateCaptionsEta !== 'function') return undefined;
+    let disposed = false;
+    const secs = Math.max(1, exportDurationMs / 1000);
+    const timer = setTimeout(() => {
+      void Promise.resolve(commands.estimateCaptionsEta(project.id, secs))
+        .then((res) => {
+          if (!disposed && res.status === 'ok') {
+            setCaptionsEtaPreview(res.data);
+          }
+        })
+        .catch(() => undefined);
+    }, 150);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [exportDurationMs, project.id]);
+
+  const handleStartCaptions = useCallback(async () => {
+    if (isExportActiveRef.current) return;
+    setCaptionBusyError(null);
+    if (editorStateRef.current?.dirty) {
+      const ok = await flushSave();
+      if (!ok) return;
+    }
+    const lang = editorStateRef.current?.composition.captions.language ?? 'id';
+    const res = await commands.startCaptionsJob(project.id, lang);
+    if (res.status === 'ok') {
+      setCaptionLiveEvent(null);
+      setCaptionJob(res.data);
+    } else {
+      setCaptionBusyError(res.error);
+    }
+  }, [flushSave, project.id]);
+
+  const handleCancelCaptions = useCallback(async (jobId: string) => {
+    const res = await commands.cancelJob(jobId);
+    if (res.status === 'ok') {
+      setCaptionJob((prev) =>
+        prev && prev.id === jobId ? { ...prev, status: 'cancelled' } : prev
+      );
+    }
+  }, []);
+
+  const playheadOutputMs = Math.max(0, playheadMs - currentTrim.inMs);
+
+  const handleRunAccuratePreview = useCallback(async () => {
+    const current = editorStateRef.current;
+    if (!current || isExportActiveRef.current) return;
+    setAccuratePreviewLoading(true);
+    setAccuratePreviewError(null);
+    try {
+      const res = await commands.previewCaptionsClip(
+        project.id,
+        JSON.stringify(current.composition),
+        Math.round(playheadOutputMs)
+      );
+      if (res.status === 'ok') {
+        setAccuratePreviewOutcome(res.data);
+      } else {
+        setAccuratePreviewError(res.error);
+      }
+    } catch (err: unknown) {
+      setAccuratePreviewError({
+        code: 'E_RENDER_FAILED',
+        message_key: 'err.E_RENDER_FAILED.body',
+        message: err instanceof Error ? err.message : String(err),
+        detail: err instanceof Error ? err.message : String(err),
+        disk_bounds: null,
+      });
+    } finally {
+      setAccuratePreviewLoading(false);
+    }
+  }, [playheadOutputMs, project.id]);
+
+  const accuratePreviewUrl = useMemo(
+    () =>
+      accuratePreviewOutcome
+        ? buildWorkspaceAssetUrl(workspaceRoot, accuratePreviewOutcome.relPath)
+        : null,
+    [accuratePreviewOutcome, workspaceRoot]
+  );
+
+  const activeCaptionCues = useMemo(() => {
+    const cap = editorState?.composition.captions;
+    if (!cap || !cap.enabled || cap.words.length === 0) return [];
+    return groupCaptionWordsIntoCues(cap.words, cap.style);
+  }, [editorState?.composition.captions]);
+
+  const activeCaptionCue = useMemo(
+    () =>
+      activeCaptionCues.find((c) => playheadOutputMs >= c.t0 && playheadOutputMs <= c.t1) ?? null,
+    [activeCaptionCues, playheadOutputMs]
+  );
+
   const handleNavigateRequest = async (dest: 'home' | 'range') => {
     if (editorState?.dirty || saveStatus === 'error') {
       const ok = await flushSave();
@@ -1352,6 +1532,7 @@ export function EditorView({
                 data-testid="editor-preview-viewport"
                 onMouseDown={handlePreviewMouseDown}
                 onWheel={handlePreviewWheel}
+                style={{ containerType: 'size' }}
                 className="relative w-64 max-w-full aspect-[9/16] bg-black rounded-lg border border-slate-700 overflow-hidden cursor-grab active:cursor-grabbing select-none"
               >
                 <video
@@ -1370,6 +1551,73 @@ export function EditorView({
                   }}
                   className="block object-fill pointer-events-none"
                 />
+                {editorState.composition.captions.enabled && activeCaptionCue && (
+                  <div
+                    data-testid="editor-caption-overlay"
+                    className="pointer-events-none absolute inset-x-0 px-[7.5%] flex flex-col items-center text-center leading-tight"
+                    style={(() => {
+                      const st = editorState.composition.captions.style;
+                      const safePct = clampSafeOffsetYPct(st.positionAnchor, st.offsetYPct);
+                      const posStyle: Record<string, string | number> = {
+                        fontFamily: `'${st.fontFamily}', sans-serif`,
+                        fontSize: `${st.fontSizePct}cqh`,
+                        fontWeight: st.weight,
+                        color: st.color,
+                      };
+                      if (st.positionAnchor === 'top') {
+                        posStyle.top = `${safePct}%`;
+                      } else if (st.positionAnchor === 'center') {
+                        posStyle.top = '50%';
+                        posStyle.transform = 'translateY(-50%)';
+                      } else {
+                        posStyle.bottom = `${safePct}%`;
+                      }
+                      const isBox = !st.shadow && st.outlinePx >= 7;
+                      if (!isBox) {
+                        const px = Math.max(0.5, st.outlinePx * 0.28);
+                        posStyle.textShadow = st.shadow
+                          ? `0 0 ${px}px ${st.outlineColor}, 0 2px 3px rgba(0,0,0,0.85)`
+                          : `0 0 ${px}px ${st.outlineColor}`;
+                      }
+                      return posStyle;
+                    })()}
+                  >
+                    {(() => {
+                      const st = editorState.composition.captions.style;
+                      const isBox = !st.shadow && st.outlinePx >= 7;
+                      const effAnim = effectiveCaptionAnimation(
+                        st.animation,
+                        editorState.composition.captions.words
+                      );
+                      return (
+                        <div
+                          className="space-y-0.5 rounded px-1.5 py-0.5"
+                          style={isBox ? { backgroundColor: st.outlineColor } : undefined}
+                        >
+                          {activeCaptionCue.lines.map((line, lineIdx) => (
+                            <div key={`ov-line-${lineIdx}`} className="whitespace-pre-wrap">
+                              {line.words.map((w, wIdx) => {
+                                const highlighted =
+                                  effAnim === 'word_highlight' && playheadOutputMs >= w.t0;
+                                return (
+                                  <span
+                                    key={w.id}
+                                    style={{
+                                      color: highlighted ? st.highlightColor : st.color,
+                                    }}
+                                  >
+                                    {wIdx > 0 ? ' ' : ''}
+                                    {w.text}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
 
               <p className="text-[11px] text-slate-400 text-center">
@@ -1420,47 +1668,109 @@ export function EditorView({
               </div>
             </div>
 
-            {/* Right: Mini Full-Frame Overview Canvas + Draggable Crop Overlay + Transport */}
+            {/* Right: Inspector Tabs (Frame & Crop Overview | Captions) + Transport */}
             <div className="lg:col-span-7 space-y-4">
-              <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200">
-                    {t('editor.preview.overviewTitle', undefined, locale)}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {media.width}×{media.height} · {media.fps.toFixed(2)} fps
-                  </span>
-                </div>
-
-                <div
-                  ref={overviewContainerRef}
-                  data-testid="editor-overview-container"
-                  className="relative w-full aspect-video bg-slate-950 rounded-lg border border-slate-700 overflow-hidden"
+              <div
+                role="tablist"
+                aria-label={t('editor.tabs.frame', undefined, locale)}
+                className="inline-flex rounded-lg bg-slate-900 border border-slate-700/80 p-1 gap-1 text-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-frame"
+                  aria-selected={activeTab === 'frame'}
+                  onClick={() => setActiveTab('frame')}
+                  className={`px-3 py-1.5 rounded-md font-medium transition ${
+                    activeTab === 'frame'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
                 >
-                  <canvas
-                    ref={overviewCanvasRef}
-                    data-testid="editor-overview-canvas"
-                    width={480}
-                    height={270}
-                    className="w-full h-full block"
-                  />
-                  {/* Draggable crop rect overlay */}
-                  <div
-                    data-testid="editor-overview-crop-box"
-                    onMouseDown={handleOverviewMouseDown}
-                    style={{
-                      left: `${currentCrop.x * 100}%`,
-                      top: `${currentCrop.y * 100}%`,
-                      width: `${currentCrop.w * 100}%`,
-                      height: `${currentCrop.h * 100}%`,
-                    }}
-                    className="absolute border-2 border-emerald-400 bg-emerald-400/10 cursor-move"
-                  />
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  {t('editor.preview.overviewHint', undefined, locale)}
-                </p>
+                  {t('editor.tabs.frame', undefined, locale)}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-captions"
+                  aria-selected={activeTab === 'captions'}
+                  onClick={() => setActiveTab('captions')}
+                  className={`px-3 py-1.5 rounded-md font-medium transition flex items-center gap-1.5 ${
+                    activeTab === 'captions'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <span>{t('editor.tabs.captions', undefined, locale)}</span>
+                  {editorState.composition.captions.status === 'stale' && (
+                    <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  )}
+                </button>
               </div>
+
+              {activeTab === 'frame' ? (
+                <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-200">
+                      {t('editor.preview.overviewTitle', undefined, locale)}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {media.width}×{media.height} · {media.fps.toFixed(2)} fps
+                    </span>
+                  </div>
+
+                  <div
+                    ref={overviewContainerRef}
+                    data-testid="editor-overview-container"
+                    className="relative w-full aspect-video bg-slate-950 rounded-lg border border-slate-700 overflow-hidden"
+                  >
+                    <canvas
+                      ref={overviewCanvasRef}
+                      data-testid="editor-overview-canvas"
+                      width={480}
+                      height={270}
+                      className="w-full h-full block"
+                    />
+                    {/* Draggable crop rect overlay */}
+                    <div
+                      data-testid="editor-overview-crop-box"
+                      onMouseDown={handleOverviewMouseDown}
+                      style={{
+                        left: `${currentCrop.x * 100}%`,
+                        top: `${currentCrop.y * 100}%`,
+                        width: `${currentCrop.w * 100}%`,
+                        height: `${currentCrop.h * 100}%`,
+                      }}
+                      className="absolute border-2 border-emerald-400 bg-emerald-400/10 cursor-move"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {t('editor.preview.overviewHint', undefined, locale)}
+                  </p>
+                </div>
+              ) : (
+                <EditorCaptionPanel
+                  locale={locale}
+                  composition={editorState.composition}
+                  playheadOutputMs={playheadOutputMs}
+                  etaPreview={captionsEtaPreview}
+                  captionJob={captionJob}
+                  captionLiveEvent={captionLiveEvent}
+                  captionBusyError={captionBusyError}
+                  accuratePreviewLoading={accuratePreviewLoading}
+                  accuratePreviewOutcome={accuratePreviewOutcome}
+                  accuratePreviewUrl={accuratePreviewUrl}
+                  accuratePreviewError={accuratePreviewError}
+                  editingDisabled={isExportActive}
+                  onDispatch={dispatchCommand}
+                  onGenerateCaptions={handleStartCaptions}
+                  onCancelCaptions={handleCancelCaptions}
+                  onSeekToOutputMs={(outMs) => seekToMs(currentTrim.inMs + outMs)}
+                  onRunAccuratePreview={handleRunAccuratePreview}
+                  onCloseAccuratePreview={() => setAccuratePreviewOutcome(null)}
+                  onOpenDiagnostics={onOpenDiagnostics}
+                />
+              )}
 
               {/* Transport Bar */}
               <div className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 space-y-3">

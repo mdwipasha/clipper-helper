@@ -99,6 +99,16 @@ function formatCompactDurationRange(
   )}`;
 }
 
+export function formatDurationRangeSeconds(
+  lowSeconds: number,
+  highSeconds: number,
+  locale: SupportedLocale
+): string {
+  const lowR = roundDisplaySeconds(Math.max(1, lowSeconds));
+  const highR = Math.max(lowR + 1, roundDisplaySeconds(Math.max(lowSeconds, highSeconds)));
+  return formatCompactDurationRange(lowR, highR, locale);
+}
+
 /**
  * Formats pre-download range-picker estimate using `PROGRESS_AND_ETA §5` rounding rules:
  * e.g. `"sekitar 35 dtk (30–45 dtk)"`.

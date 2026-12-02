@@ -22,6 +22,9 @@ const STAGE_LABEL_BY_ID: Record<string, string> = {
   download: 'job.stage.download',
   prepare_preview: 'job.stage.preparePreview',
   build: 'job.stage.build',
+  extract_audio: 'job.stage.extractAudio',
+  transcribe: 'job.stage.transcribe',
+  map: 'job.stage.map',
 };
 
 export function parseJobProgressPayload(
@@ -68,16 +71,22 @@ export function OperationPanel({
   const isCancelled = effectiveState === 'cancelled';
   const isSucceeded = effectiveState === 'succeeded';
 
-  const currentStageId = event?.stage.id ?? job?.stage ?? 'probe';
+  const effectiveKind = event?.kind ?? job?.kind ?? 'generate';
+  const currentStageId =
+    event?.stage.id ?? job?.stage ?? (effectiveKind === 'captions' ? 'extract_audio' : 'probe');
   const detail = event?.detail ?? {};
   const needsProxy =
-    detail.needsProxy === 'true' ||
-    event?.stage.count === 4 ||
-    currentStageId === 'prepare_preview';
+    effectiveKind !== 'captions' &&
+    (detail.needsProxy === 'true' ||
+      event?.stage.count === 4 ||
+      currentStageId === 'prepare_preview');
 
-  const stages = needsProxy
-    ? ['probe', 'download', 'prepare_preview', 'build']
-    : ['probe', 'download', 'build'];
+  const stages =
+    effectiveKind === 'captions'
+      ? ['extract_audio', 'transcribe', 'map']
+      : needsProxy
+        ? ['probe', 'download', 'prepare_preview', 'build']
+        : ['probe', 'download', 'build'];
 
   const currentStageIdx = Math.max(
     0,
@@ -342,9 +351,11 @@ export function OperationPanel({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-sm text-emerald-200">
-                  {t('job.successTitle', undefined, locale)}
+                  {effectiveKind === 'captions'
+                    ? t('job.captionsSuccessTitle', { count: detail.wordCount ?? '0' }, locale)
+                    : t('job.successTitle', undefined, locale)}
                 </strong>
-                {widthRaw && heightRaw && (
+                {effectiveKind !== 'captions' && widthRaw && heightRaw && (
                   <span className="text-xs font-mono text-emerald-200">
                     {t(
                       'job.successMeta',
@@ -367,27 +378,29 @@ export function OperationPanel({
                 </p>
               )}
 
-              <div className="flex items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  data-testid="operation-open-editor-button"
-                  disabled={!onOpenEditor}
-                  aria-disabled={!onOpenEditor}
-                  onClick={onOpenEditor}
-                  className={
-                    onOpenEditor
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition'
-                      : 'bg-slate-800 text-slate-400 text-xs font-medium px-3.5 py-1.5 rounded-lg cursor-not-allowed'
-                  }
-                >
-                  {t('job.openEditor', undefined, locale)}
-                </button>
-                {!onOpenEditor && (
-                  <span className="text-xs text-slate-400">
-                    {t('range.comingSoon', undefined, locale)}
-                  </span>
-                )}
-              </div>
+              {effectiveKind !== 'captions' && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="operation-open-editor-button"
+                    disabled={!onOpenEditor}
+                    aria-disabled={!onOpenEditor}
+                    onClick={onOpenEditor}
+                    className={
+                      onOpenEditor
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition'
+                        : 'bg-slate-800 text-slate-400 text-xs font-medium px-3.5 py-1.5 rounded-lg cursor-not-allowed'
+                    }
+                  >
+                    {t('job.openEditor', undefined, locale)}
+                  </button>
+                  {!onOpenEditor && (
+                    <span className="text-xs text-slate-400">
+                      {t('range.comingSoon', undefined, locale)}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

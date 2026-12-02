@@ -203,3 +203,19 @@ export function buildAllowedYouTubeWatchUrl(videoId: string, startSeconds?: numb
   }
   return base;
 }
+
+/** Formats milliseconds into `MM:SS.s` (or `H:MM:SS.s`) for caption cue/word pills. */
+export function formatTimecodeMs(ms: number): string {
+  const safeMs = Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
+  const totalTenths = Math.floor(safeMs / 100);
+  const tenths = totalTenths % 10;
+  const totalSecs = Math.floor(totalTenths / 10);
+  const secs = totalSecs % 60;
+  const mins = Math.floor(totalSecs / 60) % 60;
+  const hrs = Math.floor(totalSecs / 3600);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return `${hrs}:${pad2(mins)}:${pad2(secs)}.${tenths}`;
+  }
+  return `${pad2(mins)}:${pad2(secs)}.${tenths}`;
+}

@@ -1,4 +1,21 @@
-import type { Composition, Rect } from '@clipper-helper/shared';
+import type {
+  CaptionStyle,
+  CaptionStylePresetId,
+  Composition,
+  Rect,
+  SourceTranscript,
+} from '@clipper-helper/shared';
+import {
+  applyPresetStyleModel,
+  deleteCaptionWordModel,
+  editCaptionWordTextModel,
+  mergeCaptionWordWithNextModel,
+  nudgeCaptionWordTimingModel,
+  patchCaptionStyleModel,
+  rederiveCompositionCaptions,
+  resetCaptionWordModel,
+  splitCaptionWordModel,
+} from './captionModel';
 import {
   centerCropRect,
   clampCropRect,
@@ -22,27 +39,18 @@ export interface EditorUiState {
   playbackRate: PlaybackRate;
 }
 
+export interface EditorHistorySnapshot {
+  inMs: number;
+  outMs: number;
+  crop: Rect;
+  captions: Composition['captions'];
+}
+
 export interface EditorHistoryEntry {
-  kind:
-    | 'setTrim'
-    | 'nudgeIn'
-    | 'nudgeOut'
-    | 'setCrop'
-    | 'pan'
-    | 'zoom'
-    | 'resetCrop'
-    | 'centerCrop';
+  kind: EditorAction['type'];
   coalesceKey?: string | undefined;
-  before: {
-    inMs: number;
-    outMs: number;
-    crop: Rect;
-  };
-  after: {
-    inMs: number;
-    outMs: number;
-    crop: Rect;
-  };
+  before: EditorHistorySnapshot;
+  after: EditorHistorySnapshot;
 }
 
 export interface EditorConfigBounds {
@@ -56,6 +64,7 @@ export interface EditorConfigBounds {
 
 export interface EditorState {
   composition: Composition;
+  transcript: SourceTranscript | null;
   bounds: EditorConfigBounds;
   ui: EditorUiState;
   undoStack: EditorHistoryEntry[];
@@ -78,12 +87,28 @@ export type EditorAction =
   | { type: 'pan'; dx: number; dy: number; coalesceKey?: string }
   | { type: 'zoom'; factor: number; coalesceKey?: string }
   | { type: 'resetCrop' }
-  | { type: 'centerCrop' };
+  | { type: 'centerCrop' }
+  | { type: 'setCaptionsEnabled'; enabled: boolean }
+  | { type: 'setCaptionsLanguage'; language: Composition['captions']['language'] }
+  | { type: 'applyCaptionPreset'; preset: CaptionStylePresetId }
+  | { type: 'setCaptionStyle'; patch: Partial<CaptionStyle>; coalesceKey?: string }
+  | { type: 'editCaptionWordText'; wordId: string; text: string; coalesceKey?: string }
+  | { type: 'nudgeCaptionWordTiming'; wordId: string; deltaMs: number; coalesceKey?: string }
+  | { type: 'deleteCaptionWord'; wordId: string }
+  | { type: 'splitCaptionWord'; wordId: string }
+  | { type: 'mergeCaptionWordWithNext'; wordId: string }
+  | { type: 'resetCaptionWord'; wordId: string }
+  | { type: 'resetAllCaptionEdits' };
 
 export function compositionEditSignature(comp: Composition): string {
   const seg = comp.timeline[0];
   const crop = comp.layout.mode === 'fill' ? comp.layout.crop : null;
-  return JSON.stringify({ inMs: seg?.inMs ?? 0, outMs: seg?.outMs ?? 0, crop });
+  return JSON.stringify({
+    inMs: seg?.inMs ?? 0,
+    outMs: seg?.outMs ?? 0,
+    crop,
+    captions: comp.captions,
+  });
 }
 
 export function getTrimBounds(comp: Composition): { inMs: number; outMs: number } {
@@ -103,7 +128,8 @@ export function getFillCrop(comp: Composition, sw: number, sh: number): Rect {
 
 export function createEditorState(
   initialComposition: Composition,
-  bounds: Partial<EditorConfigBounds> & { fps: RationalFps; maxClipMs: number }
+  bounds: Partial<EditorConfigBounds> & { fps: RationalFps; maxClipMs: number },
+  transcript: SourceTranscript | null = null
 ): EditorState {
   const src = initialComposition.sources[0];
   const sw = bounds.sourceWidth ?? src?.width ?? 1920;
@@ -138,6 +164,7 @@ export function createEditorState(
 
   return {
     composition: normalizedComp,
+    transcript,
     bounds: {
       fps: bounds.fps,
       sourceWidth: sw,
@@ -160,7 +187,7 @@ export function createEditorState(
   };
 }
 
-function applyTrimAndCrop(comp: Composition, inMs: number, outMs: number, crop: Rect): Composition {
+function applyHistorySnapshot(comp: Composition, snap: EditorHistorySnapshot): Composition {
   const firstSeg = comp.timeline[0];
   return {
     ...comp,
@@ -168,12 +195,13 @@ function applyTrimAndCrop(comp: Composition, inMs: number, outMs: number, crop: 
       {
         id: firstSeg?.id ?? 'seg-1',
         sourceId: firstSeg?.sourceId ?? comp.sources[0]?.id ?? 'src-1',
-        inMs,
-        outMs,
+        inMs: snap.inMs,
+        outMs: snap.outMs,
       },
       ...comp.timeline.slice(1),
     ],
-    layout: { mode: 'fill', crop },
+    layout: { mode: 'fill', crop: snap.crop },
+    captions: snap.captions,
   };
 }
 
@@ -181,10 +209,13 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
   const { fps, sourceWidth, sourceHeight, sourceDurationMs, minClipMs } = state.bounds;
   const beforeTrim = getTrimBounds(state.composition);
   const beforeCrop = getFillCrop(state.composition, sourceWidth, sourceHeight);
+  const beforeCaptions = state.composition.captions;
 
   let nextTrim = beforeTrim;
   let nextCrop = beforeCrop;
+  let nextCaptions = beforeCaptions;
   let coalesceKey: string | undefined;
+  let trimChanged = false;
 
   switch (action.type) {
     case 'setTrim': {
@@ -197,6 +228,7 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
         action.anchor ?? 'both'
       );
       coalesceKey = action.coalesceKey;
+      trimChanged = true;
       break;
     }
     case 'nudgeIn': {
@@ -206,6 +238,7 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
           : beforeTrim.inMs + (action.deltaMs ?? 0);
       nextTrim = clampTrimRange(targetIn, beforeTrim.outMs, sourceDurationMs, fps, minClipMs, 'in');
       coalesceKey = action.coalesceKey;
+      trimChanged = true;
       break;
     }
     case 'nudgeOut': {
@@ -222,6 +255,7 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
         'out'
       );
       coalesceKey = action.coalesceKey;
+      trimChanged = true;
       break;
     }
     case 'setCrop': {
@@ -247,20 +281,109 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
       nextCrop = centerCropRect(beforeCrop, sourceWidth, sourceHeight);
       break;
     }
+    case 'setCaptionsEnabled': {
+      nextCaptions = { ...beforeCaptions, enabled: action.enabled };
+      break;
+    }
+    case 'setCaptionsLanguage': {
+      nextCaptions = { ...beforeCaptions, language: action.language };
+      break;
+    }
+    case 'applyCaptionPreset': {
+      nextCaptions = {
+        ...beforeCaptions,
+        style: applyPresetStyleModel(beforeCaptions.style, action.preset),
+      };
+      break;
+    }
+    case 'setCaptionStyle': {
+      coalesceKey = action.coalesceKey;
+      nextCaptions = {
+        ...beforeCaptions,
+        style: patchCaptionStyleModel(beforeCaptions.style, action.patch),
+      };
+      break;
+    }
+    case 'editCaptionWordText': {
+      coalesceKey = action.coalesceKey;
+      nextCaptions = editCaptionWordTextModel(
+        state.composition,
+        state.transcript,
+        action.wordId,
+        action.text
+      );
+      break;
+    }
+    case 'nudgeCaptionWordTiming': {
+      coalesceKey = action.coalesceKey;
+      nextCaptions = nudgeCaptionWordTimingModel(
+        state.composition,
+        state.transcript,
+        action.wordId,
+        action.deltaMs
+      );
+      break;
+    }
+    case 'deleteCaptionWord': {
+      nextCaptions = deleteCaptionWordModel(state.composition, state.transcript, action.wordId);
+      break;
+    }
+    case 'splitCaptionWord': {
+      nextCaptions = splitCaptionWordModel(state.composition, state.transcript, action.wordId);
+      break;
+    }
+    case 'mergeCaptionWordWithNext': {
+      nextCaptions = mergeCaptionWordWithNextModel(
+        state.composition,
+        state.transcript,
+        action.wordId
+      );
+      break;
+    }
+    case 'resetCaptionWord': {
+      nextCaptions = resetCaptionWordModel(state.composition, state.transcript, action.wordId);
+      break;
+    }
+    case 'resetAllCaptionEdits': {
+      nextCaptions = rederiveCompositionCaptions(state.composition, state.transcript, []);
+      break;
+    }
   }
 
-  const unchanged =
-    nextTrim.inMs === beforeTrim.inMs &&
-    nextTrim.outMs === beforeTrim.outMs &&
-    nextCrop.x === beforeCrop.x &&
-    nextCrop.y === beforeCrop.y &&
-    nextCrop.w === beforeCrop.w &&
-    nextCrop.h === beforeCrop.h;
-  if (unchanged) {
+  if (trimChanged && state.transcript) {
+    const tempComp = applyHistorySnapshot(state.composition, {
+      inMs: nextTrim.inMs,
+      outMs: nextTrim.outMs,
+      crop: nextCrop,
+      captions: nextCaptions,
+    });
+    nextCaptions = rederiveCompositionCaptions(tempComp, state.transcript, nextCaptions.edits);
+  }
+
+  const nextComp = applyHistorySnapshot(state.composition, {
+    inMs: nextTrim.inMs,
+    outMs: nextTrim.outMs,
+    crop: nextCrop,
+    captions: nextCaptions,
+  });
+
+  const beforeSnap: EditorHistorySnapshot = {
+    inMs: beforeTrim.inMs,
+    outMs: beforeTrim.outMs,
+    crop: beforeCrop,
+    captions: beforeCaptions,
+  };
+  const afterSnap: EditorHistorySnapshot = {
+    inMs: nextTrim.inMs,
+    outMs: nextTrim.outMs,
+    crop: nextCrop,
+    captions: nextCaptions,
+  };
+
+  if (JSON.stringify(beforeSnap) === JSON.stringify(afterSnap)) {
     return state;
   }
 
-  const nextComp = applyTrimAndCrop(state.composition, nextTrim.inMs, nextTrim.outMs, nextCrop);
   const top = state.undoStack[state.undoStack.length - 1];
   const shouldCoalesce =
     Boolean(coalesceKey) && top && top.kind === action.type && top.coalesceKey === coalesceKey;
@@ -269,15 +392,15 @@ export function executeEditorCommand(state: EditorState, action: EditorAction): 
   if (shouldCoalesce && top) {
     const merged: EditorHistoryEntry = {
       ...top,
-      after: { inMs: nextTrim.inMs, outMs: nextTrim.outMs, crop: nextCrop },
+      after: afterSnap,
     };
     nextUndo = [...state.undoStack.slice(0, -1), merged];
   } else {
     const entry: EditorHistoryEntry = {
       kind: action.type,
       coalesceKey,
-      before: { inMs: beforeTrim.inMs, outMs: beforeTrim.outMs, crop: beforeCrop },
-      after: { inMs: nextTrim.inMs, outMs: nextTrim.outMs, crop: nextCrop },
+      before: beforeSnap,
+      after: afterSnap,
     };
     nextUndo = [...state.undoStack, entry].slice(-MAX_UNDO_STACK);
   }
@@ -295,12 +418,7 @@ export function undoEditorCommand(state: EditorState): EditorState {
   const entry = state.undoStack[state.undoStack.length - 1];
   if (!entry) return state;
 
-  const nextComp = applyTrimAndCrop(
-    state.composition,
-    entry.before.inMs,
-    entry.before.outMs,
-    entry.before.crop
-  );
+  const nextComp = applyHistorySnapshot(state.composition, entry.before);
   return {
     ...state,
     composition: nextComp,
@@ -314,12 +432,7 @@ export function redoEditorCommand(state: EditorState): EditorState {
   const entry = state.redoStack[state.redoStack.length - 1];
   if (!entry) return state;
 
-  const nextComp = applyTrimAndCrop(
-    state.composition,
-    entry.after.inMs,
-    entry.after.outMs,
-    entry.after.crop
-  );
+  const nextComp = applyHistorySnapshot(state.composition, entry.after);
   return {
     ...state,
     composition: nextComp,
@@ -337,7 +450,26 @@ export function markEditorSaved(
   const sig = compositionEditSignature(comp);
   return {
     ...state,
+    composition: persistedComposition ?? state.composition,
     savedSignature: sig,
-    dirty: compositionEditSignature(state.composition) !== sig,
+    dirty: compositionEditSignature(persistedComposition ?? state.composition) !== sig,
+  };
+}
+
+export function syncTranscriptAndCaptionsFromBackend(
+  state: EditorState,
+  persistedComposition: Composition,
+  transcript: SourceTranscript | null
+): EditorState {
+  const mergedComp: Composition = {
+    ...state.composition,
+    captions: persistedComposition.captions,
+  };
+  return {
+    ...state,
+    composition: mergedComp,
+    transcript,
+    savedSignature: compositionEditSignature(mergedComp),
+    dirty: false,
   };
 }

@@ -190,6 +190,14 @@
       "title": "Render failed",
       "body": "FFmpeg encountered an error during rendering."
     },
+    "E_TRANSCRIBE_FAILED": {
+      "title": "Automatic captions failed",
+      "body": "Whisper transcription failed or exited unexpectedly. Retry or choose a lighter model in Settings."
+    },
+    "E_TRANSCRIBE_OOM": {
+      "title": "Out of memory during transcription",
+      "body": "The active speech model ran out of memory. Switch to a lighter model (base or tiny) in Settings and retry."
+    },
     "E_YT_URL_INVALID": {
       "title": "Invalid YouTube link",
       "body": "Enter a valid single YouTube video link (playlists and channel pages are not supported).",
@@ -308,8 +316,12 @@
       "thumbnails": "Generating filmstrip",
       "render": "Rendering video",
       "verify": "Verifying output",
-      "finalize": "Saving file"
+      "finalize": "Saving file",
+      "extractAudio": "Extracting audio",
+      "transcribe": "Transcribing audio",
+      "map": "Mapping caption words"
     },
+    "captionsSuccessTitle": "Captions generated ({count} words)",
     "preparingDownload": "Preparing download…",
     "stepOf": "Step {current} of {total}",
     "etaCalculating": "Estimating remaining time…",
@@ -488,6 +500,67 @@
       "decodeErrorTitle": "Failed to play video preview",
       "decodeErrorBody": "WebView playback hit a media decode error. Details have been recorded in Diagnostics.",
       "openDiagnostics": "Open Diagnostics"
+    },
+    "tabs": {
+      "frame": "Frame & Crop",
+      "captions": "Captions"
+    },
+    "captions": {
+      "title": "Auto Captions",
+      "enabledToggle": "Show captions",
+      "languageLabel": "Language",
+      "langId": "Indonesian (id)",
+      "langEn": "English (en)",
+      "langAuto": "Auto-detect",
+      "generateButton": "Generate captions",
+      "regenerateButton": "Regenerate",
+      "etaEstimate": "Estimated time: {range} (model: {model})",
+      "slowModelHint": "Model {current} is slow on this device. Consider switching to {lighter} in Settings.",
+      "staleBanner": "Trim range moved outside previous transcript coverage. Click Regenerate to update captions.",
+      "profanityHint": "Note: auto transcripts may include explicit words. You can edit, split, or delete any word below.",
+      "dismissHint": "Got it",
+      "emptyState": "No captions yet. Click \"Generate captions\" to transcribe the trimmed clip locally.",
+      "wordsTitle": "Words & Timestamps ({count})",
+      "clickToSeekHint": "Click a word to seek preview playhead",
+      "resetAllButton": "Reset all edits",
+      "resetWordButton": "Reset",
+      "editWordAria": "Edit word text",
+      "nudgeMinusAria": "Nudge word timing -50 ms",
+      "nudgePlusAria": "Nudge word timing +50 ms",
+      "splitWordButton": "Split",
+      "mergeNextButton": "Merge",
+      "deleteWordButton": "Delete",
+      "styleTitle": "Caption Style & Layout",
+      "presetLabel": "Preset",
+      "presetBersih": "Clean",
+      "presetTebal": "Bold",
+      "presetKotak": "Box",
+      "fontLabel": "Font (OFL)",
+      "fontSizeLabel": "Size ({pct}%)",
+      "positionLabel": "Position",
+      "anchorTop": "Top",
+      "anchorCenter": "Center",
+      "anchorBottom": "Bottom",
+      "offsetYLabel": "Vertical margin ({pct}%)",
+      "colorLabel": "Text color",
+      "outlineColorLabel": "Outline/box color",
+      "highlightColorLabel": "Highlight color",
+      "outlinePxLabel": "Outline ({px} px)",
+      "shadowToggle": "Drop shadow",
+      "uppercaseToggle": "Uppercase",
+      "maxWordsLabel": "Max words/line",
+      "maxLinesLabel": "Max lines",
+      "animationLabel": "Animation",
+      "animNone": "Static",
+      "animPhrase": "Phrase reveal",
+      "animWordHighlight": "Word highlight",
+      "dtwFallbackNote": "DTW word timings unavailable (<95%); word highlight renders in Phrase mode.",
+      "emojiNote": "Emojis are stripped in MVP so bundled local fonts render cleanly.",
+      "previewMethodNote": "Live preview uses CSS layout synced to the ASS renderer; use \"Accurate preview\" to inspect exact FFmpeg/libass frames.",
+      "accuratePreviewButton": "Accurate preview (5s)",
+      "accuratePreviewLoading": "Rendering 5s preview…",
+      "accuratePreviewClose": "Close preview",
+      "accuratePreviewTitle": "FFmpeg/ASS accurate preview (5s)"
     }
   }
 }

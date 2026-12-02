@@ -190,6 +190,14 @@
       "title": "Gagal merender video",
       "body": "FFmpeg mengalami kesalahan saat merender video."
     },
+    "E_TRANSCRIBE_FAILED": {
+      "title": "Gagal membuat caption otomatis",
+      "body": "Proses transkripsi Whisper gagal atau berhenti tidak normal. Coba lagi atau pilih model yang lebih ringan di Pengaturan."
+    },
+    "E_TRANSCRIBE_OOM": {
+      "title": "Memori tidak cukup saat transkripsi",
+      "body": "Model speech saat ini kehabisan RAM selama proses. Ganti ke model yang lebih ringan (base atau tiny) di Pengaturan lalu coba ulang."
+    },
     "E_YT_URL_INVALID": {
       "title": "Link YouTube tidak valid",
       "body": "Masukkan link satu video YouTube yang valid (bukan playlist atau halaman lain).",
@@ -308,8 +316,12 @@
       "thumbnails": "Menyiapkan filmstrip",
       "render": "Merender video",
       "verify": "Memverifikasi output",
-      "finalize": "Memindahkan file"
+      "finalize": "Memindahkan file",
+      "extractAudio": "Mengekstrak audio",
+      "transcribe": "Mentranskrip audio",
+      "map": "Memetakan kata"
     },
+    "captionsSuccessTitle": "Caption selesai dibuat ({count} kata)",
     "preparingDownload": "Menyiapkan unduhan…",
     "stepOf": "Tahap {current} dari {total}",
     "etaCalculating": "Menghitung estimasi…",
@@ -488,6 +500,67 @@
       "decodeErrorTitle": "Gagal memutar video di pratinjau",
       "decodeErrorBody": "Pemutar WebView mengalami kendala dekode media. Detail teknis dicatat ke Diagnostik.",
       "openDiagnostics": "Buka Diagnostik"
+    },
+    "tabs": {
+      "frame": "Bingkai & Crop",
+      "captions": "Caption"
+    },
+    "captions": {
+      "title": "Caption Otomatis",
+      "enabledToggle": "Tampilkan caption",
+      "languageLabel": "Bahasa",
+      "langId": "Indonesia (id)",
+      "langEn": "Inggris (en)",
+      "langAuto": "Otomatis",
+      "generateButton": "Buat caption otomatis",
+      "regenerateButton": "Buat ulang",
+      "etaEstimate": "Estimasi waktu: {range} (model: {model})",
+      "slowModelHint": "Model {current} terasa lambat di perangkat ini. Disarankan beralih ke model {lighter} di Pengaturan.",
+      "staleBanner": "Rentang trim melampaui cakupan transkrip sebelumnya. Klik Buat ulang untuk memperbarui caption.",
+      "profanityHint": "Catatan: transkrip otomatis dapat berisi kata kasar/eksplisit. Anda dapat menyunting, memisah, atau menghapus kata di bawah ini.",
+      "dismissHint": "Mengerti",
+      "emptyState": "Belum ada caption. Klik \"Buat caption otomatis\" untuk mentranskrip klip terpotong secara lokal.",
+      "wordsTitle": "Daftar Kata & Waktu ({count})",
+      "clickToSeekHint": "Klik kata untuk melompat ke waktu tersebut",
+      "resetAllButton": "Reset semua edit",
+      "resetWordButton": "Reset",
+      "editWordAria": "Sunting teks kata",
+      "nudgeMinusAria": "Geser waktu kata -50 ms",
+      "nudgePlusAria": "Geser waktu kata +50 ms",
+      "splitWordButton": "Pisah",
+      "mergeNextButton": "Gabung",
+      "deleteWordButton": "Hapus",
+      "styleTitle": "Gaya & Tata Letak Caption",
+      "presetLabel": "Preset",
+      "presetBersih": "Bersih",
+      "presetTebal": "Tebal",
+      "presetKotak": "Kotak",
+      "fontLabel": "Font (OFL)",
+      "fontSizeLabel": "Ukuran ({pct}%)",
+      "positionLabel": "Posisi",
+      "anchorTop": "Atas",
+      "anchorCenter": "Tengah",
+      "anchorBottom": "Bawah",
+      "offsetYLabel": "Margin vertikal ({pct}%)",
+      "colorLabel": "Warna teks",
+      "outlineColorLabel": "Warna garis/kotak",
+      "highlightColorLabel": "Warna sorotan",
+      "outlinePxLabel": "Tebal garis ({px} px)",
+      "shadowToggle": "Bayangan teks",
+      "uppercaseToggle": "Huruf kapital (UPPERCASE)",
+      "maxWordsLabel": "Maks kata/baris",
+      "maxLinesLabel": "Maks baris",
+      "animationLabel": "Animasi",
+      "animNone": "Statis",
+      "animPhrase": "Per frasa",
+      "animWordHighlight": "Sorot per kata",
+      "dtwFallbackNote": "Waktu per kata DTW tidak tersedia (<95%); sorot per kata otomatis dirender sebagai mode Per frasa.",
+      "emojiNote": "Emoji otomatis dilewati pada MVP agar font lokal merender rapi.",
+      "previewMethodNote": "Pratinjau langsung memakai tata letak CSS yang sinkron dengan renderer ASS; gunakan \"Pratinjau akurat\" untuk melihat hasil FFmpeg/libass persis.",
+      "accuratePreviewButton": "Pratinjau akurat (5 dtk)",
+      "accuratePreviewLoading": "Merender pratinjau 5 dtk…",
+      "accuratePreviewClose": "Tutup pratinjau",
+      "accuratePreviewTitle": "Pratinjau akurat FFmpeg/ASS (5 detik)"
     }
   }
 }
