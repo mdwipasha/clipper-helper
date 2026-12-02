@@ -37,6 +37,7 @@ import {
   AppCommandError,
   commands,
   events,
+  JobEventPayload,
   JobRecord,
   ProjectMediaInfo,
   ProjectRecord,
@@ -44,6 +45,7 @@ import {
 } from '../ipc/bindings';
 import { EditorTimeline, FilmstripStatus } from './EditorTimeline';
 import { ErrorBanner, toErrorBannerModel } from './ErrorBanner';
+import { estimateExportOutputSizeBytes, ExportPanel, ExportPanelMode } from './ExportPanel';
 
 export interface EditorViewProps {
   locale: SupportedLocale;
@@ -115,6 +117,15 @@ export function EditorView({
   const [filmstripStatus, setFilmstripStatus] = useState<FilmstripStatus>('idle');
   const [filmstripProgress, setFilmstripProgress] = useState<ThumbnailProgressEvent | null>(null);
 
+  // Export state
+  const [exportMode, setExportMode] = useState<ExportPanelMode | null>(null);
+  const [exportJob, setExportJob] = useState<JobRecord | null>(null);
+  const [exportLiveEvent, setExportLiveEvent] = useState<JobEventPayload | null>(null);
+  const [exportOutputDir, setExportOutputDir] = useState<string>('');
+  const [exportEncoderLabel, setExportEncoderLabel] = useState<string>('');
+  const [exportBusyError, setExportBusyError] = useState<AppCommandError | null>(null);
+  const [exportHistory, setExportHistory] = useState<JobRecord[]>([]);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overviewContainerRef = useRef<HTMLDivElement | null>(null);
@@ -126,7 +137,10 @@ export function EditorView({
   const loopSelectionRef = useRef<boolean>(true);
   const mediaTimeSecRef = useRef<number>(0);
   const stepVerifyCancelRef = useRef<(() => void) | null>(null);
+  const isExportActiveRef = useRef<boolean>(false);
 
+  const isExportActive = exportMode === 'running';
+  isExportActiveRef.current = isExportActive;
   editorStateRef.current = editorState;
   loopSelectionRef.current = loopSelection;
 
@@ -209,6 +223,95 @@ export function EditorView({
       if (unlisten) unlisten();
     };
   }, [project.id]);
+
+  // Listen for export job events
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    if (typeof events?.jobEventPayload?.listen === 'function') {
+      events.jobEventPayload
+        .listen((ev) => {
+          if (disposed || ev.payload.projectId !== project.id) return;
+          if (ev.payload.kind !== 'export') return;
+          setExportLiveEvent(ev.payload);
+          const state = ev.payload.state;
+          if (state === 'running' || state === 'queued') {
+            setExportMode('running');
+          } else if (state === 'succeeded') {
+            setExportMode('succeeded');
+            // Refresh history after success
+            void Promise.resolve(commands.listExportJobs?.(project.id))
+              .then((res) => {
+                if (!disposed && res && res.status === 'ok') setExportHistory(res.data);
+              })
+              .catch(() => undefined);
+          } else if (state === 'failed') {
+            setExportMode('failed');
+            void Promise.resolve(commands.listExportJobs?.(project.id))
+              .then((res) => {
+                if (!disposed && res && res.status === 'ok') setExportHistory(res.data);
+              })
+              .catch(() => undefined);
+          } else if (state === 'cancelled') {
+            setExportMode('cancelled');
+          } else if (state === 'interrupted') {
+            setExportMode('interrupted');
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [project.id]);
+
+  // Load export history, default output dir, and encoder summary on mount
+  useEffect(() => {
+    let disposed = false;
+    void Promise.resolve(commands.listExportJobs?.(project.id))
+      .then((res) => {
+        if (disposed || !res || res.status !== 'ok') return;
+        setExportHistory(res.data);
+        const latest = res.data[0];
+        if (
+          latest &&
+          (latest.status === 'running' ||
+            latest.status === 'queued' ||
+            latest.status === 'interrupted')
+        ) {
+          setExportJob(latest);
+          setExportMode(latest.status === 'interrupted' ? 'interrupted' : 'running');
+        }
+      })
+      .catch(() => undefined);
+    void Promise.resolve(commands.getExportOutputDir?.())
+      .then((res) => {
+        if (!disposed && res && res.status === 'ok') setExportOutputDir(res.data);
+      })
+      .catch(() => undefined);
+    void Promise.resolve(commands.getSettingsOverview?.())
+      .then((res) => {
+        if (!disposed && res && res.status === 'ok') {
+          const enc = res.data.encoder_status;
+          if (enc.cached_encoder && enc.fingerprint_matches) {
+            setExportEncoderLabel(enc.cached_encoder);
+          } else if (enc.chain_order.length > 0) {
+            setExportEncoderLabel(
+              t('editor.export.confirmEncoderAuto', { chain: enc.chain_order.join(' → ') }, locale)
+            );
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
+  }, [locale, project.id]);
 
   const startFilmstrip = useCallback(async () => {
     setFilmstripStatus('generating');
@@ -320,14 +423,17 @@ export function EditorView({
   }, [flushSave, project.id]);
 
   const dispatchCommand = useCallback((action: EditorAction) => {
+    if (isExportActiveRef.current) return;
     setEditorState((prev) => (prev ? executeEditorCommand(prev, action) : prev));
   }, []);
 
   const handleUndo = useCallback(() => {
+    if (isExportActiveRef.current) return;
     setEditorState((prev) => (prev ? undoEditorCommand(prev) : prev));
   }, []);
 
   const handleRedo = useCallback(() => {
+    if (isExportActiveRef.current) return;
     setEditorState((prev) => (prev ? redoEditorCommand(prev) : prev));
   }, []);
 
@@ -501,9 +607,7 @@ export function EditorView({
             currentTargetSec < durSec - frameDurSec * 0.1 &&
             mt <= prevSec + frameDurSec * 0.25;
           const stuckBackward =
-            deltaFrames < 0 &&
-            targetIndex > 0 &&
-            mt >= prevSec - frameDurSec * 0.25;
+            deltaFrames < 0 && targetIndex > 0 && mt >= prevSec - frameDurSec * 0.25;
 
           if ((stuckForward || stuckBackward) && attempts < 3) {
             currentTargetSec = Math.max(
@@ -754,7 +858,7 @@ export function EditorView({
   }, [currentCrop, media]);
 
   const handlePreviewMouseDown = (ev: ReactMouseEvent<HTMLDivElement>) => {
-    if (ev.button !== 0 || !media) return;
+    if (ev.button !== 0 || !media || isExportActive) return;
     ev.preventDefault();
     let lastX = ev.clientX;
     let lastY = ev.clientY;
@@ -786,7 +890,7 @@ export function EditorView({
   };
 
   const handleOverviewMouseDown = (ev: ReactMouseEvent<HTMLDivElement>) => {
-    if (ev.button !== 0 || !media) return;
+    if (ev.button !== 0 || !media || isExportActive) return;
     ev.preventDefault();
     let lastX = ev.clientX;
     let lastY = ev.clientY;
@@ -816,6 +920,7 @@ export function EditorView({
   };
 
   const handlePreviewWheel = (ev: ReactWheelEvent<HTMLDivElement>) => {
+    if (isExportActive) return;
     ev.preventDefault();
     const step = ev.deltaY < 0 ? 0.1 : -0.1;
     const nextZoom = Math.min(MAX_CROP_ZOOM, Math.max(MIN_CROP_ZOOM, cropZoom + step));
@@ -843,6 +948,97 @@ export function EditorView({
       setReproxyLoading(false);
     }
   };
+
+  // --- Export handlers ---
+  const handleShowExportConfirm = useCallback(() => {
+    setExportBusyError(null);
+    setExportLiveEvent(null);
+    setExportMode('confirm');
+    if (!exportOutputDir) {
+      void Promise.resolve(commands.getExportOutputDir?.())
+        .then((res) => {
+          if (res && res.status === 'ok') setExportOutputDir(res.data);
+        })
+        .catch(() => undefined);
+    }
+  }, [exportOutputDir]);
+
+  const handleStartExport = useCallback(async () => {
+    setExportBusyError(null);
+    // Flush save first
+    if (editorStateRef.current?.dirty) {
+      const ok = await flushSave();
+      if (!ok) return;
+    }
+    const res = await commands.startExportJob(project.id, exportOutputDir || null);
+    if (res.status === 'ok') {
+      setExportJob(res.data);
+      setExportMode('running');
+    } else {
+      setExportBusyError(res.error);
+    }
+  }, [exportOutputDir, flushSave, project.id]);
+
+  const handleCancelExport = useCallback(
+    async (jobId: string) => {
+      const res = await commands.cancelJob(jobId);
+      if (res.status === 'ok') {
+        setExportMode('cancelled');
+        void Promise.resolve(commands.listExportJobs?.(project.id))
+          .then((histRes) => {
+            if (histRes && histRes.status === 'ok') setExportHistory(histRes.data);
+          })
+          .catch(() => undefined);
+      }
+    },
+    [project.id]
+  );
+
+  const handleRetryExport = useCallback(async (jobId: string) => {
+    setExportBusyError(null);
+    const res = await commands.retryExportJob(jobId);
+    if (res.status === 'ok') {
+      setExportJob(res.data);
+      setExportLiveEvent(null);
+      setExportMode('running');
+    } else {
+      setExportBusyError(res.error);
+    }
+  }, []);
+
+  const handleOpenExportFolder = useCallback(async (folderPath: string) => {
+    await commands.openExportFolder(folderPath);
+  }, []);
+
+  const handlePlayExportedFile = useCallback(async (filePath: string) => {
+    await commands.playExportedFile(filePath);
+  }, []);
+
+  const handleExportAgain = useCallback(() => {
+    setExportJob(null);
+    setExportLiveEvent(null);
+    setExportBusyError(null);
+    setExportMode('confirm');
+  }, []);
+
+  const handleDismissExport = useCallback(() => {
+    setExportMode(null);
+    setExportJob(null);
+    setExportLiveEvent(null);
+    setExportBusyError(null);
+  }, []);
+
+  const exportDurationMs = Math.max(0, currentTrim.outMs - currentTrim.inMs);
+  const exportEstimatedSizeBytes = useMemo(() => {
+    const compExport = editorState?.composition.export;
+    const preset = compExport?.preset === 'small_file' ? 'small_file' : 'standard';
+    const audioKbps = compExport?.audioKbps ?? 160;
+    return estimateExportOutputSizeBytes(exportDurationMs, preset, audioKbps);
+  }, [editorState?.composition.export, exportDurationMs]);
+  const exportEstimatedTimeSeconds = useMemo(
+    () => Math.max(3, Math.round(exportDurationMs / 1000 + 3)),
+    [exportDurationMs]
+  );
 
   const handleNavigateRequest = async (dest: 'home' | 'range') => {
     if (editorState?.dirty || saveStatus === 'error') {
@@ -893,8 +1089,9 @@ export function EditorView({
           <button
             type="button"
             data-testid="btn-editor-change-range"
+            disabled={isExportActive}
             onClick={() => void handleNavigateRequest('range')}
-            className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300"
+            className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.changeRange', undefined, locale)}
           </button>
@@ -921,7 +1118,7 @@ export function EditorView({
           <button
             type="button"
             data-testid="btn-undo"
-            disabled={!editorState || editorState.undoStack.length === 0}
+            disabled={isExportActive || !editorState || editorState.undoStack.length === 0}
             onClick={handleUndo}
             className="text-xs px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 disabled:opacity-40"
           >
@@ -930,7 +1127,7 @@ export function EditorView({
           <button
             type="button"
             data-testid="btn-redo"
-            disabled={!editorState || editorState.redoStack.length === 0}
+            disabled={isExportActive || !editorState || editorState.redoStack.length === 0}
             onClick={handleRedo}
             className="text-xs px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 disabled:opacity-40"
           >
@@ -947,19 +1144,49 @@ export function EditorView({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              data-testid="btn-export-disabled"
-              disabled
-              aria-disabled="true"
-              className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 cursor-not-allowed"
+              data-testid="btn-export"
+              disabled={isExportActive || !editorState}
+              onClick={handleShowExportConfirm}
+              className={
+                isExportActive || !editorState
+                  ? 'text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 cursor-not-allowed'
+                  : 'text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-semibold transition'
+              }
             >
               {t('editor.exportButton', undefined, locale)}
             </button>
-            <span className="text-[11px] text-slate-400">
-              {t('editor.exportComingSoon', undefined, locale)}
-            </span>
+            {isExportActive && (
+              <span className="text-[11px] text-amber-300">
+                {t('editor.export.editingBlockedNotice', undefined, locale)}
+              </span>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Export Confirmation / Progress / Result / History Panel */}
+      {(exportMode !== null || exportHistory.length > 0) && (
+        <ExportPanel
+          locale={locale}
+          mode={exportMode}
+          job={exportJob}
+          liveEvent={exportLiveEvent}
+          outputDir={exportOutputDir}
+          estimatedSizeBytes={exportEstimatedSizeBytes}
+          estimatedTimeSeconds={exportEstimatedTimeSeconds}
+          encoderLabel={exportEncoderLabel}
+          onStartExport={handleStartExport}
+          onCancelExport={handleCancelExport}
+          onRetryExport={handleRetryExport}
+          onOpenFolder={handleOpenExportFolder}
+          onPlayFile={handlePlayExportedFile}
+          onExportAgain={handleExportAgain}
+          onDismiss={handleDismissExport}
+          onOpenDiagnostics={onOpenDiagnostics}
+          busyError={exportBusyError}
+          exportHistory={exportHistory}
+        />
+      )}
 
       {/* Unsaved navigation guard */}
       {pendingNav && (
@@ -1157,6 +1384,7 @@ export function EditorView({
                     type="range"
                     data-testid="crop-zoom-slider"
                     aria-label={t('editor.preview.zoom', undefined, locale)}
+                    disabled={isExportActive}
                     min={MIN_CROP_ZOOM}
                     max={MAX_CROP_ZOOM}
                     step={0.05}
@@ -1168,22 +1396,24 @@ export function EditorView({
                         coalesceKey: 'slider-zoom',
                       })
                     }
-                    className="flex-1 accent-emerald-400"
+                    className="flex-1 accent-emerald-400 disabled:opacity-40"
                   />
                 </label>
                 <button
                   type="button"
                   data-testid="btn-crop-center"
+                  disabled={isExportActive}
                   onClick={() => dispatchCommand({ type: 'centerCrop' })}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200"
+                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {t('editor.preview.center', undefined, locale)}
                 </button>
                 <button
                   type="button"
                   data-testid="btn-crop-reset"
+                  disabled={isExportActive}
                   onClick={() => dispatchCommand({ type: 'resetCrop' })}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200"
+                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {t('editor.preview.reset', undefined, locale)}
                 </button>
@@ -1425,6 +1655,7 @@ export function EditorView({
               );
             }}
             onRetryFilmstrip={() => void startFilmstrip()}
+            editingDisabled={isExportActive}
           />
         </>
       )}

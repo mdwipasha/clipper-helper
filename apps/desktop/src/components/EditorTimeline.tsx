@@ -26,6 +26,7 @@ export interface EditorTimelineProps {
   onNudgeSecond: (edge: 'in' | 'out', deltaSeconds: number) => void;
   onCancelFilmstrip: () => void;
   onRetryFilmstrip: () => void;
+  editingDisabled?: boolean;
 }
 
 type DragTarget = 'playhead' | 'in' | 'out' | null;
@@ -50,6 +51,7 @@ export function EditorTimeline({
   onNudgeSecond,
   onCancelFilmstrip,
   onRetryFilmstrip,
+  editingDisabled = false,
 }: EditorTimelineProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
@@ -86,9 +88,9 @@ export function EditorTimeline({
       const targetMs = clientXToMs(ev.clientX);
       if (dragTarget === 'playhead') {
         onSeek(targetMs);
-      } else if (dragTarget === 'in') {
+      } else if (dragTarget === 'in' && !editingDisabled) {
         onDragTrim(targetMs, outMsRef.current, 'timeline-drag-in');
-      } else if (dragTarget === 'out') {
+      } else if (dragTarget === 'out' && !editingDisabled) {
         onDragTrim(inMsRef.current, targetMs, 'timeline-drag-out');
       }
     };
@@ -300,11 +302,16 @@ export function EditorTimeline({
           tabIndex={0}
           style={{ left: `${inPct}%` }}
           onMouseDown={(ev) => {
+            if (editingDisabled) return;
             ev.stopPropagation();
             ev.preventDefault();
             setDragTarget('in');
           }}
-          className="absolute inset-y-0 -ml-1.5 w-3 bg-emerald-400 hover:bg-emerald-300 cursor-ew-resize z-10 flex items-center justify-center rounded-l shadow"
+          className={`absolute inset-y-0 -ml-1.5 w-3 bg-emerald-400 z-10 flex items-center justify-center rounded-l shadow ${
+            editingDisabled
+              ? 'opacity-50 cursor-not-allowed'
+              : 'hover:bg-emerald-300 cursor-ew-resize'
+          }`}
         >
           <span className="w-0.5 h-6 bg-slate-950 rounded" />
         </div>
@@ -320,11 +327,16 @@ export function EditorTimeline({
           tabIndex={0}
           style={{ left: `${outPct}%` }}
           onMouseDown={(ev) => {
+            if (editingDisabled) return;
             ev.stopPropagation();
             ev.preventDefault();
             setDragTarget('out');
           }}
-          className="absolute inset-y-0 -ml-1.5 w-3 bg-emerald-400 hover:bg-emerald-300 cursor-ew-resize z-10 flex items-center justify-center rounded-r shadow"
+          className={`absolute inset-y-0 -ml-1.5 w-3 bg-emerald-400 z-10 flex items-center justify-center rounded-r shadow ${
+            editingDisabled
+              ? 'opacity-50 cursor-not-allowed'
+              : 'hover:bg-emerald-300 cursor-ew-resize'
+          }`}
         >
           <span className="w-0.5 h-6 bg-slate-950 rounded" />
         </div>
@@ -345,40 +357,45 @@ export function EditorTimeline({
           <button
             type="button"
             data-testid="btn-set-in"
+            disabled={editingDisabled}
             onClick={onSetInAtPlayhead}
-            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-medium"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.setIn', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-in-minus-sec"
+            disabled={editingDisabled}
             onClick={() => onNudgeSecond('in', -1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeInMinusSec', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-in-minus-frame"
+            disabled={editingDisabled}
             onClick={() => onNudgeFrame('in', -1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeInMinusFrame', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-in-plus-frame"
+            disabled={editingDisabled}
             onClick={() => onNudgeFrame('in', 1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeInPlusFrame', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-in-plus-sec"
+            disabled={editingDisabled}
             onClick={() => onNudgeSecond('in', 1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeInPlusSec', undefined, locale)}
           </button>
@@ -388,40 +405,45 @@ export function EditorTimeline({
           <button
             type="button"
             data-testid="nudge-out-minus-sec"
+            disabled={editingDisabled}
             onClick={() => onNudgeSecond('out', -1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeOutMinusSec', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-out-minus-frame"
+            disabled={editingDisabled}
             onClick={() => onNudgeFrame('out', -1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeOutMinusFrame', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-out-plus-frame"
+            disabled={editingDisabled}
             onClick={() => onNudgeFrame('out', 1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeOutPlusFrame', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="nudge-out-plus-sec"
+            disabled={editingDisabled}
             onClick={() => onNudgeSecond('out', 1)}
-            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono"
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.nudgeOutPlusSec', undefined, locale)}
           </button>
           <button
             type="button"
             data-testid="btn-set-out"
+            disabled={editingDisabled}
             onClick={onSetOutAtPlayhead}
-            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-medium"
+            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('editor.trim.setOut', undefined, locale)}
           </button>

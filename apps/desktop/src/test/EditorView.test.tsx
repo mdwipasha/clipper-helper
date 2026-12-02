@@ -32,6 +32,9 @@ vi.mock('../ipc/bindings', async () => {
       thumbnailProgressEvent: {
         listen: vi.fn().mockResolvedValue(() => undefined),
       },
+      jobEventPayload: {
+        listen: vi.fn().mockResolvedValue(() => undefined),
+      },
     },
     commands: {
       ...actual.commands,
@@ -41,6 +44,41 @@ vi.mock('../ipc/bindings', async () => {
       cancelProjectThumbnails: vi.fn().mockResolvedValue({ status: 'ok', data: true }),
       recordWebviewError: vi.fn().mockResolvedValue({ status: 'ok', data: true }),
       startGenerateJob: vi.fn(),
+      listExportJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+      getExportOutputDir: vi
+        .fn()
+        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\ClipperHelper' }),
+      getSettingsOverview: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: {
+          language: 'id',
+          speech_state: {
+            active: 'base',
+            default_recommended: 'base',
+            user_override: null,
+            downgrade_suggested: false,
+            downgrade_dismissed: false,
+          },
+          encoder_status: {
+            chain_order: ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf'],
+            cached_encoder: 'h264_amf',
+            cached_fingerprint: 'fp-1',
+            current_fingerprint: 'fp-1',
+            fingerprint_matches: true,
+            is_windows_n_kn: false,
+            fallback_history: [],
+          },
+          hardware: {},
+          data_root_redacted: 'C:\\DataRoot\\ClipperHelper',
+          is_default_data_root: true,
+          is_onedrive: false,
+        },
+      }),
+      startExportJob: vi.fn(),
+      retryExportJob: vi.fn(),
+      cancelJob: vi.fn(),
+      openExportFolder: vi.fn(),
+      playExportedFile: vi.fn(),
     },
   };
 });
@@ -161,8 +199,14 @@ describe('EditorView & EditorTimeline UI', () => {
     pausedFlag = true;
 
     vi.mocked(events.thumbnailProgressEvent.listen).mockResolvedValue(() => undefined);
+    vi.mocked(events.jobEventPayload.listen).mockResolvedValue(() => undefined);
     vi.mocked(commands.cancelProjectThumbnails).mockResolvedValue({ status: 'ok', data: true });
     vi.mocked(commands.recordWebviewError).mockResolvedValue({ status: 'ok', data: true });
+    vi.mocked(commands.listExportJobs).mockResolvedValue({ status: 'ok', data: [] });
+    vi.mocked(commands.getExportOutputDir).mockResolvedValue({
+      status: 'ok',
+      data: 'C:\\Users\\Test\\Videos\\ClipperHelper',
+    });
 
     videoPlaySpy = vi.fn().mockImplementation(function (this: HTMLVideoElement) {
       pausedFlag = false;
@@ -238,7 +282,7 @@ describe('EditorView & EditorTimeline UI', () => {
     canvasGetContextSpy?.mockRestore();
   });
 
-  it('plays via mocked HTMLVideoElement, updates frame-accurate timecode via rVFC, steps 1/60s, handles shortcuts and disabled Export', async () => {
+  it('plays via mocked HTMLVideoElement, updates frame-accurate timecode via rVFC, steps 1/60s, handles shortcuts and enabled Export', async () => {
     const user = userEvent.setup();
     render(
       <EditorView
@@ -254,7 +298,7 @@ describe('EditorView & EditorTimeline UI', () => {
 
     const video = (await screen.findByTestId('editor-video')) as HTMLVideoElement;
     expect(video.getAttribute('src')).toContain('http://asset.localhost/');
-    expect(screen.getByTestId('btn-export-disabled')).toBeDisabled();
+    expect(screen.getByTestId('btn-export')).toBeEnabled();
     expect(screen.getByTestId('editor-save-status')).toHaveTextContent('Tersimpan');
     expect(screen.getByTestId('editor-playhead-time')).toHaveTextContent('00:05.000');
 
@@ -698,7 +742,9 @@ describe('EditorView & EditorTimeline UI', () => {
     fireEvent.mouseMove(window, { clientX: 140, clientY: 220 });
     fireEvent.mouseUp(window);
     fireEvent.wheel(viewport, { deltaY: -100 });
-    expect(Number((screen.getByTestId('crop-zoom-slider') as HTMLInputElement).value)).toBeGreaterThan(2);
+    expect(
+      Number((screen.getByTestId('crop-zoom-slider') as HTMLInputElement).value)
+    ).toBeGreaterThan(2);
 
     // O shortcut sets Out at current playhead after stepping +1s
     fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
