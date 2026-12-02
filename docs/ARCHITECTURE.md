@@ -153,6 +153,10 @@ sequenceDiagram
 
 Details in SECURITY §5 and DATA_MODEL §5. The credit is consumed (or the entitlement matched) **at ticket issue**; failures afterwards are retried free.
 
+**M1.7 local implementation (`export_pipeline.rs`):** Before M3 introduces Supabase + Ed25519 signed tickets, export authorization runs behind the `TicketProvider` trait (`FakeTicketProvider` issues a local dev ticket bound to `comp_hash` and refuses render with `E_TICKET_INVALID` on hash mismatch). Editing is locked while an export job is running so the saved `CompositionV1` snapshot matches what is verified and rendered.
+
+**M1.7 pipeline stages:** `render` (`0–90%`, lazy encoder chain + runtime fallback + `LiveStageEtaTracker`) → `verify` (`90–98%`, `ffprobe` stream/duration/format check) → `finalize` (`98–100%`, sanitized collision-safe filename + atomic move to `%USERPROFILE%\Videos\ClipperHelper`). (`analyze_audio` is skipped while loudness normalization is off).
+
 ## 6. YouTube source handling
 
 - **URL intake:** parse in Rust; allow only `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`; extract an 11-char video id; build the canonical `https://www.youtube.com/watch?v=<id>` URL. Never pass user text to a shell.
@@ -174,49 +178,49 @@ Details in SECURITY §5 and DATA_MODEL §5. The credit is consumed (or the entit
 
 - **Composition JSON** (DATA_MODEL §7) is canonical: sources, timeline segments (source-relative ms + absolute offset), layout, captions (word timings), overlays, audio, template reference. Coordinates are **normalized 0–1** so they are resolution-independent. Time mapping working definition: `absoluteStartMs = requestedStartMs`; file t=0 = requested start (pre-roll packets carry discard flag). S1c verified relative consistency across offsets via audio cross-correlation (0.00 ms error); absolute timeline alignment beyond 15 s tolerance and WebView2 playback behavior remain to be validated in M1 sync test. Timeline segments map back to absolute VOD time via `absoluteStartMs` for entitlement matching.
 - **Canonicalization + hash:** keys sorted, numbers normalized → `comp_hash` (SHA-256). Included in the export ticket. `comp_hash` covers the derived words (`captions.words`) and user overrides (`captions.edits`).
-- **Render builder (Rust):** composition → FFmpeg filtergraph + ASS file.
-  - `fill`: crop rect → scale to 1080×1920.
+- **Render builder (Rust, `apps/desktop/src-tauri/src/render.rs`):** composition → `RenderPlan { args, filter_graph, expected_duration_ms, expected_output_frames }`. Every emitted filter name is checked against the pinned LGPL capability JSON and `docs/benchmarks/gpl-filters-denylist.txt`.
+  - `fill` **(implemented M1.7)**: normalized crop rect `{x, y, w, h}` → even-rounded pixel `crop=w:h:x:y` + `scale=1080:1920:flags=lanczos` + `setsar=1` + `fps=30` + `format=yuv420p` (cross-checked by shared TS/Rust crop parity tests). Supports timeline trimming (`trim`/`atrim` + `setpts`/`asetpts` + safe input `-ss` pre-seek), multi-segment `concat`, `volume=<gain>dB`, stereo upmix (`-ac 2`), and silent `anullsrc` fallback for no-audio sources.
   - `blur_fit`: blurred scaled background (using LGPL filter `gblur=sigma=30:steps=2` or `avgblur`; `boxblur` is GPL-only and strictly absent in LGPL builds) + centered contained foreground.
   - `split`: two crops stacked by ratio.
-  - Captions: generate ASS (animations: `'none'`, `'phrase'` line-level reveal, `'word_highlight'` karaoke tags, or `'pop'`). Per-word animations (`'word_highlight'` and `'pop'`) both require words with `timingSource == 'dtw'`; when words lack `timingSource 'dtw'`, both render as `'phrase'`. Burn with `ass`/`subtitles` filter, fonts from the bundled OFL set only (Montserrat, Poppins, Inter, Anton). Emojis are **stripped in MVP** because bundled typography fonts lack color emoji tables (COLR/CPAL/SVG) and fontconfig-free sidecars render empty glyphs or missing boxes (`[]`).
+  - Captions **(M1.6)**: generate ASS (animations: `'none'`, `'phrase'` line-level reveal, `'word_highlight'` karaoke tags, or `'pop'`). Per-word animations (`'word_highlight'` and `'pop'`) both require words with `timingSource == 'dtw'`; when words lack `timingSource 'dtw'`, both render as `'phrase'`. Burn with `ass`/`subtitles` filter, fonts from the bundled OFL set only (Montserrat, Poppins, Inter, Anton). Emojis are **stripped in MVP** because bundled typography fonts lack color emoji tables (COLR/CPAL/SVG) and fontconfig-free sidecars render empty glyphs or missing boxes (`[]`).
   - Windows filter-path escaping contract:
     ```python
     def escape_filter_path(p: str) -> str:
         return p.replace("\\", "/").replace(":", r"\:")
     ```
     Paths passed as `ass=filename='F\:/path/to/caption.ass':fontsdir='F\:/path/to/fonts'`.
-  - Overlays: logo via `overlay`, text via ASS or `drawtext` with bundled fonts.
-  - **Two-pass audio loudness normalization pipeline:**
+  - Overlays **(M2)**: logo via `overlay`, text via ASS or `drawtext` with bundled fonts.
+  - **Two-pass audio loudness normalization pipeline (deferred while `audio.normalize.enabled = false` in M1.7):**
     - Assumed by PROGRESS_AND_ETA stage `analyze_audio` (audio-only analysis pass) + render stage:
       - Pass 1 (`analyze_audio`): `ffmpeg -i <audio> -af "loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json" -f null -` (parses `measured_I`, `measured_TP`, `measured_LRA`, `measured_thresh`, and `target_offset`).
       - Pass 2 (`render`): main filtergraph injects measured parameters in linear mode: `volume=<gain>dB,loudnorm=I=-14.0:TP=-1.5:LRA=11:measured_I=...:measured_TP=...:measured_LRA=...:measured_thresh=...:offset=...:linear=true,aresample=48000`.
     - Default target: **−14.0 LUFS** (template-configurable via `audio.targetLufs`, e.g. −16.0 LUFS for broadcast). Softened platform note: YouTube normalizes around −14 LUFS; other platforms are not verified.
     - Note on dynamic headroom: with the −1.5 dBTP ceiling, linear mode landed ~1.5 LU below target on peaky gaming audio (−15.5 LUFS for −14.0 LUFS target) because linear gain backs off to prevent transient clipping. Added evaluation item: test a true-peak limiter before loudnorm in post-M1 optimization.
-  - Output: H.264 High, yuv420p, 30 fps default (template may set 60), AAC 48 kHz stereo 128–192 kbps, `+faststart`. Output containers always specify `-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -movflags +faststart`.
-  - **Export presets & rate control (S4 verified on R1):**
+  - Output: H.264 High, yuv420p, 30 fps default (template may set 60), AAC 48 kHz stereo 128–192 kbps (160 kbps default), `-g 60` (2 s keyframes at 30 fps), `+faststart`. Output containers always specify `-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -movflags +faststart`.
+  - **Export presets & rate control (S4 verified on R1; `-g 60` for M1 export):**
     - **`standard` (quality target):**
-      - `h264_amf` (AMD GPU, measured on R1): `-usage transcoding -rc vbr_peak -b:v 4500k -maxrate 6000k -bufsize 9000k -quality quality -profile:v high -level 4.2 -g 30`. (`vbr_peak` selected over `vbr_latency` for offline export because it avoids latency throttling, achieving 4.4 Mbps target accuracy vs 4.0 Mbps underrun, +1.58 dB PSNR, and 97.69 VMAF).
-      - `h264_mf` (Media Foundation, measured on R1): `-b:v 4500k -rate_control pc_vbr -g 30`. **CRITICAL:** never pass `-profile:v` to `h264_mf` (MFT manages profile internally; passing `-profile:v high` triggers syntax error `Invalid argument`).
-      - `h264_nvenc` (NVIDIA GPU, **UNTESTED / PLACEHOLDER**): `-rc vbr -cq 23 -b:v 4500k -maxrate 6000k -bufsize 9000k -profile:v high -g 30`.
-      - `h264_qsv` (Intel QSV, **UNTESTED / PLACEHOLDER**): `-global_quality 23 -b:v 4500k -maxrate 6000k -profile:v high -g 30`.
+      - `h264_amf` (AMD GPU, measured on R1): `-usage transcoding -rc vbr_peak -b:v 4500k -maxrate 6000k -bufsize 9000k -quality quality -profile:v high -level 4.2 -g 60`. (`vbr_peak` selected over `vbr_latency` for offline export because it avoids latency throttling, achieving 4.4 Mbps target accuracy vs 4.0 Mbps underrun, +1.58 dB PSNR, and 97.69 VMAF).
+      - `h264_mf` (Media Foundation, measured on R1): `-b:v 4500k -rate_control pc_vbr -g 60`. **CRITICAL:** never pass `-profile:v` to `h264_mf` (MFT manages profile internally; passing `-profile:v high` triggers syntax error `Invalid argument`).
+      - `h264_nvenc` (NVIDIA GPU, **UNTESTED / PLACEHOLDER**): `-rc vbr -cq 23 -b:v 4500k -maxrate 6000k -bufsize 9000k -profile:v high -g 60`.
+      - `h264_qsv` (Intel QSV, **UNTESTED / PLACEHOLDER**): `-global_quality 23 -b:v 4500k -maxrate 6000k -profile:v high -g 60`.
     - **`small_file` (bitrate-capped for templates with maxFileSizeMB):**
-      - `h264_amf` (Measured on R1): `-usage transcoding -rc cbr -b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -level 4.2 -g 30`.
-      - `h264_mf` (Measured on R1): `-b:v 2500k -rate_control cbr -g 30`.
-      - `h264_nvenc` (**UNTESTED / PLACEHOLDER**): `-rc cbr -b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -g 30`.
-      - `h264_qsv` (**UNTESTED / PLACEHOLDER**): `-b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -g 30`.
+      - `h264_amf` (Measured on R1): `-usage transcoding -rc cbr -b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -level 4.2 -g 60`.
+      - `h264_mf` (Measured on R1): `-b:v 2500k -rate_control cbr -g 60`.
+      - `h264_nvenc` (**UNTESTED / PLACEHOLDER**): `-rc cbr -b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -g 60`.
+      - `h264_qsv` (**UNTESTED / PLACEHOLDER**): `-b:v 2500k -maxrate 2500k -bufsize 5000k -profile:v high -g 60`.
     - Users cannot set CRF/bitrate directly in MVP; fps and resolution come from the template.
   - **HW vs SW decode:** Default to **software decode** for maximum export speed on mid-spec CPUs (Class B/A, 6+ logical cores). D3D11VA hardware decode cuts CPU load by >50% (from 27% to 12%), but adds ~7–10 s wall time due to GPU-to-CPU surface copies for CPU-based `libass` subtitle burn-in. D3D11VA is retained as an optional low-CPU / battery-saver setting.
   - **Disk space guard:** Before rendering, Rust checks `required_bytes = 1.5 × estimated_output_bytes + 500 MB headroom`. If free disk space is insufficient, raises `E_DISK_LOW` without invoking FFmpeg.
-  - **Temp file handling & cleanup:** Output writes to `%LOCALAPPDATA%\...\cache\<job_id>.mp4.tmp` with `-f mp4`. On cancel, crash, or error, the supervisor process terminates FFmpeg via Windows Job Object (`kill-on-close`) and immediately deletes partial `.tmp` artifacts.
-- **Preview parity:** UI preview applies the same crop/scale math from the shared module and renders ASS with the same libass-based renderer. **Golden tests** compare composition → FFmpeg-args snapshots and ffprobe metadata of a short fixture render.
-- **Editor v1 CSS transform parity:** `cropRectToCssTransform` in `apps/desktop/src/editor/cropMath.ts` maps a normalized `Rect` (`{x, y, w, h}` in 0..1 of the source frame) to CSS `width%/height%/translate%` that positions the same pixel sub-region as `crop=iw*w:ih*h:iw*x:ih*y,scale=1080:1920` in FFmpeg. The pure functions in `cropMath.ts` are shared between the preview and the future render builder (Rust) to maintain exact parity.
+  - **Temp file handling, atomic finalize & cleanup:** Output renders into `cache/tmp/<job_id>/out.mp4` with `-f mp4`, then `finalize_output_atomic` renames (or copies to a sibling `.mp4.tmp` in `%USERPROFILE%\Videos\ClipperHelper\` then atomically renames) using a sanitized, collision-safe filename (`<title> YYYYMMDD_HHMMSS[_N].mp4`). On cancel, crash, or error, `ExportPipelineGuard` / Windows Job Object (`kill-on-close`) terminates FFmpeg and removes partial temp directories (`reconcile_startup` sweeps leftovers and marks crashed jobs `interrupted`).
+- **Preview parity:** UI preview applies the same crop/scale math from `apps/desktop/src/editor/cropMath.ts` and renders ASS (in M1.6+) with the same libass-based renderer. **Golden tests** in `render.rs` and `cropMath.ts` compare shared normalized-rect → pixel crop cases (`>= 5` cases) and composition → FFmpeg-args snapshots.
+- **Editor v1 CSS transform parity:** `cropRectToCssTransform` in `apps/desktop/src/editor/cropMath.ts` maps a normalized `Rect` (`{x, y, w, h}` in 0..1 of the source frame) to CSS `width%/height%/translate%` that positions the same pixel sub-region as `crop=iw*w:ih*h:iw*x:ih*y,scale=1080:1920` in FFmpeg.
 - **HTTP Range seeking:** Tauri 2.12.7 asset protocol supports `206 Partial Content` natively (verified in `protocol/asset.rs`), enabling frame-accurate scrubbing in the editor without custom range handling.
-- **Post-render verification checklist (`verify_export.py`):**
-  1. Container faststart: binary inspection verifies `moov` atom precedes `mdat` atom.
-  2. Video stream: codec `h264`, dimensions exactly `1080×1920`, framerate `30 fps` (or 60 fps per template), pixel format `yuv420p`, color tags `bt709 tv`.
-  3. Audio stream: codec `aac`, sample rate `48000 Hz` (or 44100 Hz), stereo.
-  4. Duration: rendered duration within ±0.5 s of requested composition timeline.
-- **Encoder selection & fallback chain:** probe `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → `E_ENCODER_UNAVAILABLE`. `libopenh264` and `x264` are **unapproved** pending legal counsel review (see docs/compliance/FFMPEG.md §7 and ARCHITECTURE §15). Fallback chain demonstrated in S4b: unsupported encoders fail fast (<0.25 s each, exit code -22 `Invalid argument`), transitioning cleanly to working hardware in 1.70 s total. Stderr patterns mapped directly to catalog codes.
+- **Post-render verification checklist (`export_pipeline::verify_output` + `verify_export.py`):**
+  1. Container format (`mov`/`mp4`) and faststart (`-movflags +faststart`).
+  2. Video stream: codec `h264`, dimensions exactly `1080×1920`, framerate `30 fps` (allowing ±1.5 fps container tolerance), pixel format `yuv420p`, bt709 color tags.
+  3. Audio stream: codec `aac`, present whenever audio is expected.
+  4. Duration: rendered duration within ±(1 frame + 0.5 s) of requested composition timeline (`E_VERIFY_FAILED` otherwise).
+- **Encoder selection & runtime fallback chain:** probe/remember first working encoder (`cached_encoder` with hardware/driver fingerprint verification) across `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → `E_ENCODER_UNAVAILABLE`. `libopenh264` and `x264` are **unapproved** pending legal counsel review (see docs/compliance/FFMPEG.md §7 and ARCHITECTURE §15). During export, early or initialization failures (matching S4 stderr patterns or `<= 5 s` encoded media) automatically advance to the next candidate encoder, emit `"Encoder X gagal, mencoba Y"` (`fallbackNotice`), record `error_events` + `encoder_fallback_history`, and persist the first working encoder once export succeeds.
 
 ## 8. Hardware profile and adaptive defaults
 

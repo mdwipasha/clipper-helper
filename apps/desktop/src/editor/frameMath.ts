@@ -64,11 +64,7 @@ export function stepByFrames(
  * Seeking to `(frameIndex + 0.25) * frameDuration` avoids sub-ms float truncation
  * (e.g. `33 ms < 33.333 ms` at 60/30 fps) that otherwise lands on the previous frame.
  */
-export function frameToSeekSec(
-  frameIndex: number,
-  fps: RationalFps,
-  durationMs: number
-): number {
+export function frameToSeekSec(frameIndex: number, fps: RationalFps, durationMs: number): number {
   const maxSec = Math.max(0, durationMs) / 1000;
   if (!Number.isFinite(frameIndex) || frameIndex <= 0) return 0;
   const n = normalizeRationalFps(fps.num, fps.den);

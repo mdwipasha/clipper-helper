@@ -210,11 +210,35 @@ describe('cropMath (9:16 locked aspect, zoom 1x-3x, pan clamping, CSS parity)', 
 
   it('matches the shared 5-case crop pixel parity table with Rust render.rs', () => {
     const cases = [
-      { sw: 1920, sh: 1080, crop: { x: 0.341797, y: 0.0, w: 0.316406, h: 1.0 }, expW: 608, expH: 1080 },
-      { sw: 1920, sh: 1080, crop: { x: 0.420898, y: 0.25, w: 0.158203, h: 0.5 }, expW: 304, expH: 540 },
-      { sw: 1280, sh: 720, crop: { x: 0.341797, y: 0.0, w: 0.316406, h: 1.0 }, expW: 404, expH: 720 },
+      {
+        sw: 1920,
+        sh: 1080,
+        crop: { x: 0.341797, y: 0.0, w: 0.316406, h: 1.0 },
+        expW: 608,
+        expH: 1080,
+      },
+      {
+        sw: 1920,
+        sh: 1080,
+        crop: { x: 0.420898, y: 0.25, w: 0.158203, h: 0.5 },
+        expW: 304,
+        expH: 540,
+      },
+      {
+        sw: 1280,
+        sh: 720,
+        crop: { x: 0.341797, y: 0.0, w: 0.316406, h: 1.0 },
+        expW: 404,
+        expH: 720,
+      },
       { sw: 1080, sh: 1920, crop: { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, expW: 1080, expH: 1920 },
-      { sw: 1366, sh: 768, crop: { x: 0.341874, y: 0.0, w: 0.316252, h: 1.0 }, expW: 432, expH: 768 },
+      {
+        sw: 1366,
+        sh: 768,
+        crop: { x: 0.341874, y: 0.0, w: 0.316252, h: 1.0 },
+        expW: 432,
+        expH: 768,
+      },
     ];
     for (const c of cases) {
       const css = cropRectToCssTransform(c.crop, 1080, 1920, c.sw, c.sh);

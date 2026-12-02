@@ -33,13 +33,15 @@ Free local operation. Triggered after trimming: transcribes ONLY the trimmed seg
 | `map` | Menyelaraskan teks… | indeterminate (<1 s) | 5% |
 
 ### 2.3 `export`
+M1.7 runs stages `render` (0–90%), `verify` (90–98%), and `finalize` (98–100%) using `LiveStageEtaTracker::for_render` calibrated per `(device_profile, "render", encoder)` in `stage_stats`, with `ticket` currently executed as a local precheck behind `TicketProvider` (`FakeTicketProvider`, swapped for server authorization in M3) and `analyze_audio` deferred while loudness normalization is off.
+
 | Stage id | Text (id) | Unit | Weight |
 |----------|-----------|------|--------|
-| `ticket` | Memeriksa kredit & izin export… | indeterminate (approval request timeout 15 s; distinct from ticket TTL of 15 min) | 2% |
-| `analyze_audio` *(if normalize on)* | Menganalisis volume audio | media-seconds | 8% |
-| `render` | Merender video | output frames (or output-seconds) | 82% |
-| `verify` | Memeriksa hasil | indeterminate | 5% |
-| `finalize` | Menyimpan file | indeterminate | 3% |
+| `ticket` | Memeriksa kredit & izin export… | indeterminate (approval request timeout 15 s; distinct from ticket TTL of 15 min; M1.7 local `comp_hash` precheck) | 2% (M3+) |
+| `analyze_audio` *(if normalize on)* | Menganalisis volume audio | media-seconds | 8% (deferred) |
+| `render` | Merender video | `media_seconds` (`frame`/`out_time_us`, `speed`, `fps`) | 82% (90% in M1.7) |
+| `verify` | Memverifikasi hasil (`ffprobe`) | `steps` | 5% (8% in M1.7) |
+| `finalize` | Menyimpan file | `steps` | 3% (2% in M1.7) |
 
 ### 2.4 Others
 `model_download` (bytes), `component_update` (bytes per component), `app_update` (bytes), `first_run_benchmark` (steps: CPU probe, encoder test, speech test — "Menyiapkan aplikasi untuk laptop kamu", ≈10–30 s with step list), `thumbnails` (FFmpeg filmstrip extraction: 160 px wide thumbnails every 2 s over the source file, cached under `cache/thumbs/<source_hash>/` with a manifest; cancel via `ThumbnailCancelRegistry`; progress via `ThumbnailProgressEvent` { percent, thumbnailCount }; cap by total count/file size; runs as a background operation outside the job queue).

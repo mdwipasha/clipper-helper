@@ -10,20 +10,7 @@ const COMPONENTS_DIR = path.resolve(__dirname, '../components');
  * Pure punctuation, icons, whitespace, and technical units that are intentionally
  * language-neutral in JSX text nodes (e.g. `←`, `↶`, `·`, `fps`, `×`).
  */
-const ALLOWED_JSX_TEXT = new Set([
-  '',
-  ':',
-  '·',
-  '×',
-  'fps',
-  '←',
-  '→',
-  '↶',
-  '↷',
-  '⏮',
-  '⏭',
-  '●',
-]);
+const ALLOWED_JSX_TEXT = new Set(['', ':', '·', '×', 'fps', '←', '→', '↶', '↷', '⏮', '⏭', '●']);
 
 const USER_VISIBLE_ATTRS = new Set(['aria-label', 'placeholder', 'title', 'alt']);
 
@@ -37,7 +24,13 @@ function collectEditorComponentFiles(): string[] {
 
 function findHardcodedUiStrings(filePath: string): string[] {
   const sourceText = fs.readFileSync(filePath, 'utf8');
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const sf = ts.createSourceFile(
+    filePath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
   const violations: string[] = [];
   const fileName = path.basename(filePath);
 

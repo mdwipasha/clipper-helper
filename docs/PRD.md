@@ -104,10 +104,10 @@ Campaign marketplace / discovery; submitting or tracking posts; live capture; so
 ### Export and credits
 | ID | Pri | Requirement |
 |----|-----|-------------|
-| FR-EXP-1 | M | Export 1080×1920 H.264/AAC MP4 with `+faststart` to a chosen folder; filename pattern. |
-| FR-EXP-2 | M | Encoder auto-selected: `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → fail with `E_ENCODER_UNAVAILABLE` and actionable message (`libopenh264` and `x264` are unapproved pending legal review). User is told which encoder is active and why if slow. |
-| FR-EXP-3 | M | Export needs **online approval** (ticket). Offline → clear message; editing still works offline. |
-| FR-EXP-4 | M | Re-export is free when covered by an entitlement (same source + segments ± tolerance). Caption/layout/template edits never cost credits. |
+| FR-EXP-1 | M | Export 1080×1920 H.264/AAC MP4 with `+faststart` to a chosen folder; filename pattern. *(M1.7: implemented to default `%USERPROFILE%\Videos\ClipperHelper`, custom folder picker via Settings planned later)* |
+| FR-EXP-2 | M | Encoder auto-selected: `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → fail with `E_ENCODER_UNAVAILABLE` and actionable message (`libopenh264` and `x264` are unapproved pending legal review). User is told which encoder is active and why if slow. *(M1.7: implemented with runtime fallback & visible UI notice)* |
+| FR-EXP-3 | M | Export needs **online approval** (ticket). Offline → clear message; editing still works offline. *(M1.7: local `FakeTicketProvider` seam checks `comp_hash`; real online Ed25519 ticket verification lands in M3)* |
+| FR-EXP-4 | M | Re-export is free when covered by an entitlement (same source + segments ± tolerance). Caption/layout/template edits never cost credits. *(M3; exports are free during local beta)* |
 | FR-CRD-1 | M | Free plan: **3 credits/day** *(config)*, reset 00:00 WIB, countdown shown. |
 | FR-CRD-2 | M | Pass plan: higher daily credits *(config)*. |
 | FR-CRD-3 | M | Out of credits → blocking dialog with "Buy pass" and "Resets in hh:mm". |
