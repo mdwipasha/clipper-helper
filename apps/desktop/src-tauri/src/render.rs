@@ -6,16 +6,17 @@
 //! visually identical results.
 //!
 //! Layout `fill` only in M1.7 (blur_fit / split deferred to M2).
-//! Captions OFF in M1.7 (deferred to M1.6).
+//! Captions ASS burn-in integrated via `ass=filename='...':fontsdir='...'` (no fontconfig).
 //! Audio normalization OFF in M1.7 (gain-only via `volume` filter).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
 use crate::composition::{
+    clamp_safe_offset_y_pct, effective_caption_animation, group_caption_words_into_cues,
     CompositionLayout, CompositionSource, CompositionV1, Rect, TimelineSegment,
 };
 use crate::encoder::VideoEncoder;
@@ -83,6 +84,17 @@ pub enum RenderBuildError {
     InvalidCrop,
     #[error("Invalid composition: {0}")]
     InvalidComposition(String),
+    #[error("Missing or invalid bundled caption font: {0}")]
+    MissingFont(String),
+    #[error("Invalid caption burn-in configuration: {0}")]
+    InvalidCaptions(String),
+}
+
+/// Optional ASS subtitle burn-in inputs produced before invoking FFmpeg.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptionBurnIn {
+    pub ass_path: PathBuf,
+    pub fonts_dir: PathBuf,
 }
 
 /// Computed pixel crop from normalized rect + source dimensions.
@@ -300,9 +312,292 @@ fn encoder_args(encoder: VideoEncoder, preset: ExportPreset) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 /// Escapes a Windows absolute path for use in FFmpeg filtergraph expressions.
-/// Replaces `\` with `/` and escapes `:` as `\:`.
+/// Replaces `\` with `/`, escapes `:` as `\:`, and escapes single quotes as `\'`.
 pub fn escape_filter_path(path: &str) -> String {
-    path.replace('\\', "/").replace(':', r"\:")
+    path.replace('\\', "/")
+        .replace(':', r"\:")
+        .replace('\'', r"\'")
+}
+
+// ---------------------------------------------------------------------------
+// Bundled OFL fonts & ASS generation (M1.6 / S4 §3)
+// ---------------------------------------------------------------------------
+
+/// Maps allowed bundled OFL font families to exact filenames under `resources/fonts/`.
+pub fn bundled_font_filename(font_family: &str) -> Option<&'static str> {
+    match font_family {
+        "Montserrat" => Some("Montserrat-Bold.ttf"),
+        "Poppins" => Some("Poppins-Bold.ttf"),
+        "Inter" => Some("Inter-Bold.ttf"),
+        "Anton" => Some("Anton-Regular.ttf"),
+        _ => None,
+    }
+}
+
+/// Locates the bundled `fonts` directory (executable resource dir or compile-time `resources/fonts`).
+pub fn resolve_bundled_fonts_dir(override_dir: Option<&Path>) -> Result<PathBuf, RenderBuildError> {
+    if let Some(dir) = override_dir {
+        if dir.is_dir() {
+            return Ok(dir.to_path_buf());
+        }
+        return Err(RenderBuildError::MissingFont(format!(
+            "Fonts directory does not exist: {}",
+            dir.display()
+        )));
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            candidates.push(exe_dir.join("resources").join("fonts"));
+            candidates.push(exe_dir.join("fonts"));
+            if let Some(parent) = exe_dir.parent() {
+                candidates.push(parent.join("resources").join("fonts"));
+            }
+        }
+    }
+    candidates.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("fonts"),
+    );
+
+    for cand in candidates {
+        if cand.is_dir() && cand.join("Montserrat-Bold.ttf").is_file() {
+            return Ok(cand);
+        }
+    }
+
+    Err(RenderBuildError::MissingFont(
+        "Bundled OFL fonts directory missing (resources/fonts); reinstall or repair application"
+            .to_string(),
+    ))
+}
+
+/// Validates that `font_family` is allowlisted AND its `.ttf` file exists on disk.
+/// Fails loudly with `RenderBuildError::MissingFont` (never silent font fallback).
+pub fn verify_bundled_font_present(
+    fonts_dir: &Path,
+    font_family: &str,
+) -> Result<PathBuf, RenderBuildError> {
+    let filename = bundled_font_filename(font_family).ok_or_else(|| {
+        RenderBuildError::MissingFont(format!(
+            "Unsupported font family '{}'; allowed: Montserrat, Poppins, Inter, Anton",
+            font_family
+        ))
+    })?;
+    let font_path = fonts_dir.join(filename);
+    let meta = std::fs::metadata(&font_path).map_err(|e| {
+        RenderBuildError::MissingFont(format!(
+            "Bundled font '{}' missing at '{}': {}",
+            font_family,
+            font_path.display(),
+            e
+        ))
+    })?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(RenderBuildError::MissingFont(format!(
+            "Bundled font '{}' at '{}' is invalid or empty",
+            font_family,
+            font_path.display()
+        )));
+    }
+    Ok(font_path)
+}
+
+pub fn format_ass_time(ms: u64) -> String {
+    let hours = ms / 3_600_000;
+    let rem_h = ms % 3_600_000;
+    let minutes = rem_h / 60_000;
+    let rem_m = rem_h % 60_000;
+    let seconds = rem_m / 1_000;
+    let centis = (rem_m % 1_000) / 10;
+    format!("{}:{:02}:{:02}.{:02}", hours, minutes, seconds, centis)
+}
+
+pub fn hex_color_to_ass(hex_color: &str) -> String {
+    let cleaned = hex_color.trim().trim_start_matches('#');
+    if cleaned.len() == 6 {
+        let r = &cleaned[0..2];
+        let g = &cleaned[2..4];
+        let b = &cleaned[4..6];
+        format!("&H00{}{}{}&", b, g, r).to_ascii_uppercase()
+    } else if cleaned.len() == 8 {
+        let a = &cleaned[0..2];
+        let r = &cleaned[2..4];
+        let g = &cleaned[4..6];
+        let b = &cleaned[6..8];
+        format!("&H{}{}{}{}&", a, b, g, r).to_ascii_uppercase()
+    } else if cleaned.len() == 3 {
+        let mut chars = cleaned.chars();
+        let r = chars.next().unwrap_or('F');
+        let g = chars.next().unwrap_or('F');
+        let b = chars.next().unwrap_or('F');
+        format!("&H00{b}{b}{g}{g}{r}{r}&").to_ascii_uppercase()
+    } else {
+        "&H00FFFFFF&".to_string()
+    }
+}
+
+/// Escapes untrusted caption word text for safe inclusion inside an ASS `Dialogue` line.
+/// Strips carriage returns, neutralizes ASS override braces/backslashes, and normalizes newlines.
+pub fn escape_ass_text(raw: &str) -> String {
+    let no_emoji = crate::captions::strip_emoji_for_mvp(raw);
+    let mut out = String::with_capacity(no_emoji.len() + 8);
+    let no_cr = no_emoji.replace("\r\n", "\n").replace('\r', "\n");
+    for ch in no_cr.chars() {
+        match ch {
+            '\\' => out.push_str(r"\\"),
+            '{' => out.push_str(r"\{"),
+            '}' => out.push_str(r"\}"),
+            '\n' => out.push_str(r"\N"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Generates a complete Advanced SubStation Alpha (`v4.00+`) script from `CompositionV1` captions.
+/// Enforces bundled font availability, safe-zone clamping, `word_highlight` DTW gating fallback,
+/// ASS text escaping, and karaoke tags (`{\k...}`) when `word_highlight` + DTW is active.
+pub fn generate_ass_script(
+    comp: &CompositionV1,
+    fonts_dir: &Path,
+) -> Result<String, RenderBuildError> {
+    let style = &comp.captions.style;
+    verify_bundled_font_present(fonts_dir, &style.font_family)?;
+
+    let primary_color = hex_color_to_ass(&style.color);
+    let highlight_color = hex_color_to_ass(&style.highlight_color);
+    let outline_color = hex_color_to_ass(&style.outline_color);
+
+    let canvas_w = comp.canvas.width.max(360);
+    let canvas_h = comp.canvas.height.max(640);
+    let font_size = ((canvas_h as f64) * (style.font_size_pct / 100.0))
+        .round()
+        .clamp(24.0, 260.0) as u32;
+    let bold = if style.weight >= 600 { -1 } else { 0 };
+    let outline_px = (style.outline_px.clamp(0.0, 15.0) * 10.0).round() / 10.0;
+    let shadow_px = if style.shadow { 2 } else { 0 };
+    let border_style = if !style.shadow && style.outline_px >= 7.0 {
+        3
+    } else {
+        1
+    };
+
+    let alignment = match style.position_anchor.as_str() {
+        "top" => 8,
+        "center" => 5,
+        _ => 2,
+    };
+    let clamped_pct = clamp_safe_offset_y_pct(&style.position_anchor, style.offset_y_pct);
+    let margin_v = if style.position_anchor == "center" {
+        0
+    } else {
+        ((canvas_h as f64) * (clamped_pct.abs() / 100.0)).round() as i32
+    };
+    let margin_l = ((canvas_w as f64) * 0.075).round() as u32;
+    let margin_r = margin_l;
+
+    let effective_anim = effective_caption_animation(&style.animation, &comp.captions.words);
+    let cues = group_caption_words_into_cues(&comp.captions.words, style);
+
+    let mut events = Vec::with_capacity(cues.len());
+    for cue in cues {
+        let cue_start_ms = cue.t0.max(0.0).round() as u64;
+        let cue_end_ms = (cue.t1.max(cue.t0 + 50.0)).round() as u64;
+        let start_str = format_ass_time(cue_start_ms);
+        let end_str = format_ass_time(cue_end_ms);
+
+        match effective_anim {
+            "word_highlight" => {
+                let mut line_strings = Vec::with_capacity(cue.lines.len());
+                let mut cursor_ms = cue_start_ms;
+                for line in &cue.lines {
+                    let mut word_parts = Vec::with_capacity(line.words.len());
+                    for w in &line.words {
+                        let w_start = w.t0.max(cursor_ms as f64).round() as u64;
+                        if w_start > cursor_ms {
+                            let gap_cs = ((w_start - cursor_ms) / 10).max(1);
+                            word_parts.push(format!("{{\\k{}}}", gap_cs));
+                        }
+                        let w_end = w.t1.max(w_start as f64 + 30.0).round() as u64;
+                        let span_ms = (w_end.saturating_sub(w_start)).max(30);
+                        let cs = (span_ms / 10).max(1);
+                        let escaped = escape_ass_text(&w.text);
+                        word_parts.push(format!("{{\\k{}}}{}", cs, escaped));
+                        cursor_ms = w_end;
+                    }
+                    line_strings.push(word_parts.join(" "));
+                }
+                events.push(format!(
+                    "Dialogue: 0,{},{},Karaoke,,0,0,0,,{}",
+                    start_str,
+                    end_str,
+                    line_strings.join(r"\N")
+                ));
+            }
+            "phrase" => {
+                let text_lines: Vec<String> =
+                    cue.lines.iter().map(|l| escape_ass_text(&l.text)).collect();
+                events.push(format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fad(80,40)}}{}",
+                    start_str,
+                    end_str,
+                    text_lines.join(r"\N")
+                ));
+            }
+            _ => {
+                let text_lines: Vec<String> =
+                    cue.lines.iter().map(|l| escape_ass_text(&l.text)).collect();
+                events.push(format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}",
+                    start_str,
+                    end_str,
+                    text_lines.join(r"\N")
+                ));
+            }
+        }
+    }
+
+    let script = format!(
+        "[Script Info]\n\
+; Script generated by ClipperHelper M1.6\n\
+Title: ClipperHelper Captions\n\
+ScriptType: v4.00+\n\
+WrapStyle: 0\n\
+ScaledBorderAndShadow: yes\n\
+YCbCr Matrix: TV.709\n\
+PlayResX: {cw}\n\
+PlayResY: {ch}\n\
+\n\
+[V4+ Styles]\n\
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+Style: Default,{font},{fsize},{primary},{highlight},{outline},&H80000000&,{bold},0,0,0,100,100,0,0,{bstyle},{out_px:.1},{sh_px},{align},{ml},{mr},{mv},1\n\
+Style: Karaoke,{font},{fsize},{highlight},{primary},{outline},&H80000000&,{bold},0,0,0,100,100,0,0,{bstyle},{out_px:.1},{sh_px},{align},{ml},{mr},{mv},1\n\
+\n\
+[Events]\n\
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+{events_block}\n",
+        cw = canvas_w,
+        ch = canvas_h,
+        font = style.font_family,
+        fsize = font_size,
+        primary = primary_color,
+        highlight = highlight_color,
+        outline = outline_color,
+        bold = bold,
+        bstyle = border_style,
+        out_px = outline_px,
+        sh_px = shadow_px,
+        align = alignment,
+        ml = margin_l,
+        mr = margin_r,
+        mv = margin_v,
+        events_block = events.join("\n"),
+    );
+
+    Ok(script)
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +631,8 @@ pub fn resolve_export_preset(
 /// Builds the video+audio filtergraph for a `fill` layout composition.
 /// Audio gain/resample is kept inside `-filter_complex` because FFmpeg rejects
 /// combining `-filter_complex` and `-af` on the same output stream.
+/// When `ass_burn` is `Some`, appends `,ass=filename='...':fontsdir='...'` AFTER
+/// `crop` + `scale` so the caption layer never shifts crop/scale coordinates.
 fn build_fill_filter_graph(
     source: &CompositionSource,
     segments: &[&TimelineSegment],
@@ -344,13 +641,22 @@ fn build_fill_filter_graph(
     audio_chain: &str,
     source_has_audio: bool,
     total_duration_ms: u64,
+    ass_burn: Option<&CaptionBurnIn>,
 ) -> Result<String, RenderBuildError> {
     let pc = crop_rect_to_pixels(crop, source.width, source.height);
+    let ass_suffix = match ass_burn {
+        Some(burn) => format!(
+            ",ass=filename='{}':fontsdir='{}'",
+            escape_filter_path(&burn.ass_path.to_string_lossy()),
+            escape_filter_path(&burn.fonts_dir.to_string_lossy()),
+        ),
+        None => String::new(),
+    };
 
     let mut filters = Vec::new();
 
     if segments.len() == 1 {
-        // Single segment: simple trim → crop → scale → fps → format pipeline
+        // Single segment: simple trim → crop → scale → fps → [ass] → format pipeline
         let seg = segments[0];
         let in_s = seg.in_ms as f64 / 1000.0;
         let out_s = seg.out_ms as f64 / 1000.0;
@@ -359,7 +665,7 @@ fn build_fill_filter_graph(
             "[0:v]trim=start={in_s:.3}:end={out_s:.3},setpts=PTS-STARTPTS,\
              crop={cw}:{ch}:{cx}:{cy},\
              scale={ow}:{oh}:flags=lanczos,setsar=1,\
-             fps={fps},format=yuv420p[vout]",
+             fps={fps}{ass_suffix},format=yuv420p[vout]",
             in_s = in_s,
             out_s = out_s,
             cw = pc.w,
@@ -369,6 +675,7 @@ fn build_fill_filter_graph(
             ow = OUTPUT_WIDTH,
             oh = OUTPUT_HEIGHT,
             fps = output_fps,
+            ass_suffix = ass_suffix,
         );
         filters.push(v_chain);
 
@@ -423,7 +730,7 @@ fn build_fill_filter_graph(
         filters.push(format!(
             "[v_timeline]crop={cw}:{ch}:{cx}:{cy},\
              scale={ow}:{oh}:flags=lanczos,setsar=1,\
-             fps={fps},format=yuv420p[vout]",
+             fps={fps}{ass_suffix},format=yuv420p[vout]",
             cw = pc.w,
             ch = pc.h,
             cx = pc.x,
@@ -431,6 +738,7 @@ fn build_fill_filter_graph(
             ow = OUTPUT_WIDTH,
             oh = OUTPUT_HEIGHT,
             fps = output_fps,
+            ass_suffix = ass_suffix,
         ));
         filters.push(format!("[a_timeline]{}[aout]", audio_chain));
     } else {
@@ -460,7 +768,7 @@ fn build_fill_filter_graph(
         filters.push(format!(
             "[v_timeline]crop={cw}:{ch}:{cx}:{cy},\
              scale={ow}:{oh}:flags=lanczos,setsar=1,\
-             fps={fps},format=yuv420p[vout]",
+             fps={fps}{ass_suffix},format=yuv420p[vout]",
             cw = pc.w,
             ch = pc.h,
             cx = pc.x,
@@ -468,6 +776,7 @@ fn build_fill_filter_graph(
             ow = OUTPUT_WIDTH,
             oh = OUTPUT_HEIGHT,
             fps = output_fps,
+            ass_suffix = ass_suffix,
         ));
         let total_s = total_duration_ms as f64 / 1000.0;
         filters.push(format!(
@@ -533,9 +842,48 @@ pub fn build_ffmpeg_args_with_limit(
     source_has_audio: bool,
     max_file_size_mb: Option<f64>,
 ) -> Result<RenderPlan, RenderBuildError> {
+    build_ffmpeg_args_with_captions(
+        comp,
+        encoder,
+        preset,
+        input_path,
+        output_path,
+        source_has_audio,
+        max_file_size_mb,
+        None,
+    )
+}
+
+/// Builds FFmpeg arguments with optional `max_file_size_mb` AND optional ASS caption burn-in.
+/// When `comp.captions.enabled && !comp.captions.words.is_empty()`:
+/// - Verifies `caption_burn_in` is provided and its font exists in `fonts_dir` (loud `MissingFont`).
+/// - Leaves all filter/crop/encode args identical when captions are disabled or words are empty.
+pub fn build_ffmpeg_args_with_captions(
+    comp: &CompositionV1,
+    encoder: VideoEncoder,
+    preset: ExportPreset,
+    input_path: &Path,
+    output_path: &Path,
+    source_has_audio: bool,
+    max_file_size_mb: Option<f64>,
+    caption_burn_in: Option<&CaptionBurnIn>,
+) -> Result<RenderPlan, RenderBuildError> {
     if comp.timeline.is_empty() {
         return Err(RenderBuildError::EmptyTimeline);
     }
+
+    let needs_captions = comp.captions.enabled && !comp.captions.words.is_empty();
+    let effective_burn = if needs_captions {
+        let burn = caption_burn_in.ok_or_else(|| {
+            RenderBuildError::InvalidCaptions(
+                "Captions enabled in composition but no ASS burn-in file was prepared".into(),
+            )
+        })?;
+        verify_bundled_font_present(&burn.fonts_dir, &comp.captions.style.font_family)?;
+        Some(burn)
+    } else {
+        None
+    };
 
     let source = comp
         .sources
@@ -593,6 +941,7 @@ pub fn build_ffmpeg_args_with_limit(
         &audio_filter,
         source_has_audio,
         total_duration_ms,
+        effective_burn,
     )?;
 
     // Input-side seek: seek to the earliest segment minus safety margin.
@@ -705,6 +1054,7 @@ pub fn all_emitted_filter_names() -> Vec<&'static str> {
         "scale",
         "setsar",
         "fps",
+        "ass",
         "format",
         "concat",
         "anull",

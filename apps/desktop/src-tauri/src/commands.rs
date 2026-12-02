@@ -2565,6 +2565,265 @@ pub fn get_project_transcript(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewCaptionsClipOutcome {
+    pub rel_path: String,
+    pub abs_path: String,
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub encoder_used: String,
+}
+
+/// Renders a 5-second accurate preview MP4 using the real `render.rs` + FFmpeg + `ass` pipeline
+/// ("Pratinjau akurat" in CaptionPanel) so users can inspect exact libass typography, safe zones,
+/// and DTW/phrase animation parity before running a full export.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_captions_clip(
+    app: tauri::AppHandle,
+    project_id: String,
+    composition_json: String,
+    start_output_ms: Option<u32>,
+) -> Result<PreviewCaptionsClipOutcome, AppCommandError> {
+    use sha2::{Digest, Sha256};
+
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let cfg = get_preview_config();
+
+    let existing = ProjectRepo::new(&store)
+        .get(&project_id)
+        .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?
+        .ok_or_else(|| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                "Proyek tidak ditemukan.".to_string(),
+                "Project not found for preview_captions_clip".to_string(),
+            )
+        })?;
+
+    let (mut comp, _, _) = parse_and_validate_composition_for_save(
+        &existing.id,
+        &composition_json,
+        cfg.max_range_seconds,
+    )
+    .map_err(|e| {
+        let msg = security::redact_sensitive_text(&e.detail());
+        AppCommandError::simple(e.code(), e.to_string(), msg)
+    })?;
+
+    let prev_json = load_project_composition_string(&ws_root, &store, &existing)?;
+    let prev_comp: CompositionV1 = serde_json::from_str(&prev_json).map_err(|e| {
+        AppCommandError::simple("E_TEMPLATE_INVALID", "Komposisi rusak.", e.to_string())
+    })?;
+    if comp.sources != prev_comp.sources {
+        return Err(AppCommandError::simple(
+            "E_TEMPLATE_INVALID",
+            "Daftar sumber media proyek tidak valid.",
+            "Sources mismatch in preview_captions_clip",
+        ));
+    }
+
+    let seg = comp.timeline.first().cloned().ok_or_else(|| {
+        AppCommandError::simple(
+            "E_RANGE_INVALID",
+            "Timeline kosong untuk pratinjau.",
+            "Empty timeline in preview_captions_clip",
+        )
+    })?;
+
+    let src = comp.sources.first().ok_or_else(|| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Sumber media tidak ditemukan.",
+            "No source in composition",
+        )
+    })?;
+    let source_abs =
+        security::resolve_workspace_path_with_root(&ws_root, &src.path).map_err(|e| {
+            AppCommandError::simple(
+                "E_RENDER_FAILED",
+                "Path sumber tidak valid.",
+                security::redact_sensitive_text(&e.to_string()),
+            )
+        })?;
+    if !source_abs.is_file() {
+        return Err(AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "File video sumber tidak tersedia; unduh ulang terlebih dahulu.",
+            "Source video missing on disk",
+        ));
+    }
+
+    let seg_len = seg.out_ms.saturating_sub(seg.in_ms);
+    let win_len = seg_len.min(5_000).max(500);
+    let req_out_start = start_output_ms
+        .unwrap_or(0)
+        .min(seg_len.saturating_sub(win_len));
+    let win_src_in = seg.in_ms.saturating_add(req_out_start);
+    let win_src_out = win_src_in.saturating_add(win_len).min(seg.out_ms);
+    let actual_dur_ms = win_src_out.saturating_sub(win_src_in).max(500);
+
+    // Slice output-timeline words overlapping `[req_out_start, req_out_start + actual_dur_ms]`
+    let win_start_f = req_out_start as f64;
+    let win_end_f = (req_out_start + actual_dur_ms) as f64;
+    let mut sliced_words = Vec::new();
+    for w in &comp.captions.words {
+        if w.t1 < win_start_f || w.t0 > win_end_f {
+            continue;
+        }
+        let mut sw = w.clone();
+        sw.t0 = (w.t0 - win_start_f).max(0.0);
+        sw.t1 = (w.t1 - win_start_f)
+            .min(actual_dur_ms as f64)
+            .max(sw.t0 + 20.0);
+        sliced_words.push(sw);
+    }
+    comp.timeline = vec![crate::composition::TimelineSegment {
+        id: seg.id,
+        source_id: seg.source_id,
+        in_ms: win_src_in,
+        out_ms: win_src_out,
+    }];
+    comp.captions.words = sliced_words;
+
+    let fonts_dir = crate::render::resolve_bundled_fonts_dir(None)
+        .map_err(|e| AppCommandError::simple("E_RENDER_FAILED", e.to_string(), e.to_string()))?;
+
+    let mut hasher = Sha256::new();
+    let hash_input = format!(
+        "{}|{}|{}|{}",
+        serde_json::to_string(&comp).unwrap_or_default(),
+        win_src_in,
+        win_src_out,
+        comp.captions.enabled
+    );
+    hasher.update(hash_input.as_bytes());
+    let key = &hex::encode(hasher.finalize())[..12];
+
+    let rel_dir = format!("cache/previews/{}", project_id);
+    let rel_mp4 = format!("{}/caption_preview_{}.mp4", rel_dir, key);
+    let abs_mp4 = security::resolve_workspace_path_with_root(&ws_root, &rel_mp4).map_err(|e| {
+        AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Path pratinjau tidak valid.",
+            security::redact_sensitive_text(&e.to_string()),
+        )
+    })?;
+    if let Some(parent) = abs_mp4.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    if abs_mp4.is_file() {
+        return Ok(PreviewCaptionsClipOutcome {
+            rel_path: rel_mp4,
+            abs_path: abs_mp4.to_string_lossy().to_string(),
+            start_ms: req_out_start,
+            duration_ms: actual_dur_ms,
+            encoder_used: "cached".to_string(),
+        });
+    }
+
+    let burn_in = if comp.captions.enabled && !comp.captions.words.is_empty() {
+        let ass_script = crate::render::generate_ass_script(&comp, &fonts_dir).map_err(|e| {
+            AppCommandError::simple("E_RENDER_FAILED", e.to_string(), e.to_string())
+        })?;
+        let abs_ass = abs_mp4.with_extension("ass");
+        std::fs::write(&abs_ass, ass_script.as_bytes()).map_err(|e| {
+            AppCommandError::simple(
+                "E_RENDER_FAILED",
+                "Gagal menulis ASS pratinjau.",
+                e.to_string(),
+            )
+        })?;
+        Some(crate::render::CaptionBurnIn {
+            ass_path: abs_ass,
+            fonts_dir: fonts_dir.clone(),
+        })
+    } else {
+        None
+    };
+
+    let resolver = ComponentResolver::new(ws_root.clone(), store.clone(), Default::default());
+    let ffmpeg = resolver
+        .resolve_executable("ffmpeg", "ffmpeg.exe")
+        .map_err(|e| {
+            AppCommandError::simple(
+                "E_COMPONENT_MISSING",
+                "FFmpeg belum terpasang untuk membuat pratinjau akurat.",
+                e.to_string(),
+            )
+        })?;
+
+    let hw_profile = hardware::probe_hardware_profile();
+    let enc_plan = crate::encoder::ordered_encoder_candidates(&store, &hw_profile);
+    let tmp_mp4 = abs_mp4.with_extension("mp4.tmp");
+    let supervisor = crate::sidecars::SidecarSupervisor::new();
+    let mut chosen_encoder = String::new();
+    let mut last_err = String::new();
+
+    for enc in enc_plan.candidates {
+        let plan = crate::render::build_ffmpeg_args_with_captions(
+            &comp,
+            enc,
+            crate::render::ExportPreset::SmallFile,
+            &source_abs,
+            &tmp_mp4,
+            true,
+            None,
+            burn_in.as_ref(),
+        )
+        .map_err(|e| AppCommandError::simple("E_RENDER_FAILED", e.to_string(), e.to_string()))?;
+
+        let spec =
+            crate::sidecars::create_component_spec("ffmpeg", &ffmpeg.path, &plan.args, &ws_root)
+                .map_err(|e| {
+                    AppCommandError::simple("E_RENDER_FAILED", e.to_string(), e.to_string())
+                })?;
+
+        match supervisor.run_to_completion(&spec, None).await {
+            Ok(out) if out.exit_code == 0 && tmp_mp4.is_file() => {
+                if abs_mp4.exists() {
+                    let _ = std::fs::remove_file(&abs_mp4);
+                }
+                std::fs::rename(&tmp_mp4, &abs_mp4).map_err(|e| {
+                    AppCommandError::simple(
+                        "E_RENDER_FAILED",
+                        "Gagal menyimpan pratinjau.",
+                        e.to_string(),
+                    )
+                })?;
+                chosen_encoder = enc.as_ffmpeg_name().to_string();
+                break;
+            }
+            Ok(out) => {
+                last_err = format!("ffmpeg exited {}: {}", out.exit_code, out.stderr_tail);
+                let _ = std::fs::remove_file(&tmp_mp4);
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                let _ = std::fs::remove_file(&tmp_mp4);
+            }
+        }
+    }
+
+    if chosen_encoder.is_empty() {
+        return Err(AppCommandError::simple(
+            "E_RENDER_FAILED",
+            "Gagal merender pratinjau akurat 5 detik.",
+            security::redact_sensitive_text(&last_err),
+        ));
+    }
+
+    Ok(PreviewCaptionsClipOutcome {
+        rel_path: rel_mp4,
+        abs_path: abs_mp4.to_string_lossy().to_string(),
+        start_ms: req_out_start,
+        duration_ms: actual_dur_ms,
+        encoder_used: chosen_encoder,
+    })
+}
+
 /// Metadata and validated workspace-relative playable paths returned to Editor v1.
 /// Never exposes arbitrary/unvalidated OS paths or accepts raw paths from the frontend.
 #[derive(Serialize, Deserialize, Type, Debug, Clone)]

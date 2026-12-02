@@ -114,6 +114,7 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::estimate_captions_eta,
             commands::start_captions_job,
             commands::get_project_transcript,
+            commands::preview_captions_clip,
             dev_commands::dev_get_system_info,
             dev_commands::dev_reset_workspace,
             dev_commands::dev_run_fake_sidecar,
@@ -193,6 +194,7 @@ pub fn export_typescript_bindings() -> Result<(), String> {
             commands::estimate_captions_eta,
             commands::start_captions_job,
             commands::get_project_transcript,
+            commands::preview_captions_clip,
         ]);
     let bindings_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/bindings.ts");
@@ -292,6 +294,7 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::estimate_captions_eta,
             commands::start_captions_job,
             commands::get_project_transcript,
+            commands::preview_captions_clip,
         ])
 }
 

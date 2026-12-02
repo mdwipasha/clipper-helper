@@ -29,7 +29,8 @@ use crate::jobs::{
 };
 use crate::progress_parser::FfmpegPipeProgressParser;
 use crate::render::{
-    build_ffmpeg_args, estimate_output_size_bytes, ExportPreset, DEFAULT_FPS, OUTPUT_HEIGHT,
+    build_ffmpeg_args_with_captions, estimate_output_size_bytes, generate_ass_script,
+    resolve_bundled_fonts_dir, CaptionBurnIn, ExportPreset, DEFAULT_FPS, OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
 };
 use crate::resolver::ComponentResolver;
@@ -633,19 +634,49 @@ async fn run_render_with_fallback(
     let mut fallback_messages = Vec::new();
     let mut all_attempts: Vec<EncoderProbeFailure> = Vec::new();
 
+    // Prepare ASS captions file in cache/tmp/<job_id>/captions.ass when captions are enabled.
+    let caption_burn_in: Option<CaptionBurnIn> =
+        if comp.captions.enabled && !comp.captions.words.is_empty() {
+            let fonts_dir =
+                resolve_bundled_fonts_dir(None).map_err(|e| ExportPipelineError::Failed {
+                    code: "E_RENDER_FAILED".to_string(),
+                    detail: e.to_string(),
+                })?;
+            let ass_script =
+                generate_ass_script(comp, &fonts_dir).map_err(|e| ExportPipelineError::Failed {
+                    code: "E_RENDER_FAILED".to_string(),
+                    detail: format!("Failed to prepare ASS captions: {}", e),
+                })?;
+            let ass_path = temp_output_path.with_file_name("captions.ass");
+            std::fs::write(&ass_path, ass_script.as_bytes()).map_err(|e| {
+                ExportPipelineError::Failed {
+                    code: "E_RENDER_FAILED".to_string(),
+                    detail: format!("Failed to write captions.ass: {}", e),
+                }
+            })?;
+            Some(CaptionBurnIn {
+                ass_path,
+                fonts_dir,
+            })
+        } else {
+            None
+        };
+
     for (idx, encoder) in candidates.iter().enumerate() {
         if cancel_token.is_cancelled() {
             return Err(ExportPipelineError::Cancelled);
         }
 
         // Build the render plan for this encoder
-        let render_plan = build_ffmpeg_args(
+        let render_plan = build_ffmpeg_args_with_captions(
             comp,
             *encoder,
-            ExportPreset::Standard,
+            ExportPreset::from_str_lossy(&comp.export.preset),
             source_abs_path,
             temp_output_path,
             source_has_audio,
+            None,
+            caption_burn_in.as_ref(),
         )
         .map_err(|e| ExportPipelineError::Failed {
             code: "E_RENDER_FAILED".to_string(),
