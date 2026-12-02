@@ -1844,6 +1844,8 @@ pub async fn execute_captions_job(
     let mut all_coverages: Vec<[u32; 2]> = Vec::new();
     let mut agg_total_tokens: u32 = 0;
     let mut agg_dtw_tokens: u32 = 0;
+    let mut agg_blocklist_removed: u32 = 0;
+    let mut agg_loops_collapsed: u32 = 0;
     let mut agg_dtw_passed = true;
     let mut any_fresh_transcribe = false;
     let mut fresh_audio_secs = 0.0_f64;
@@ -1893,6 +1895,10 @@ pub async fn execute_captions_job(
             agg_total_tokens =
                 agg_total_tokens.saturating_add(cached.diagnostics.total_text_tokens);
             agg_dtw_tokens = agg_dtw_tokens.saturating_add(cached.diagnostics.dtw_valid_tokens);
+            agg_blocklist_removed =
+                agg_blocklist_removed.saturating_add(cached.diagnostics.blocklist_removed);
+            agg_loops_collapsed =
+                agg_loops_collapsed.saturating_add(cached.diagnostics.loops_collapsed);
             if !cached.diagnostics.dtw_self_check_passed {
                 agg_dtw_passed = false;
             }
@@ -2307,6 +2313,8 @@ pub async fn execute_captions_job(
 
         agg_total_tokens = agg_total_tokens.saturating_add(converted.total_text_tokens);
         agg_dtw_tokens = agg_dtw_tokens.saturating_add(converted.dtw_valid_tokens);
+        agg_blocklist_removed = agg_blocklist_removed.saturating_add(guard_stats.blocklist_removed);
+        agg_loops_collapsed = agg_loops_collapsed.saturating_add(guard_stats.loops_collapsed);
         if !converted.dtw_self_check_passed {
             agg_dtw_passed = false;
         }
@@ -2421,8 +2429,8 @@ pub async fn execute_captions_job(
         dtw_self_check_passed: agg_dtw_passed
             && agg_total_tokens > 0
             && overall_dtw_ratio >= DTW_SELF_CHECK_MIN_RATIO,
-        blocklist_removed: final_guard.blocklist_removed,
-        loops_collapsed: final_guard.loops_collapsed,
+        blocklist_removed: agg_blocklist_removed.saturating_add(final_guard.blocklist_removed),
+        loops_collapsed: agg_loops_collapsed.saturating_add(final_guard.loops_collapsed),
         measured_rtf: round2(rtf_outcome.measured_rtf),
         downgrade_suggested: rtf_outcome.downgrade_suggested,
     };
@@ -2530,7 +2538,6 @@ pub async fn execute_captions_job(
     })
 }
 
-/// Clears any unused `_d` helper warning if needed; verify all helpers are covered in tests.
 pub fn compute_timeline_signature(composition: &CompositionV1) -> String {
     let mut parts = Vec::with_capacity(composition.timeline.len());
     for seg in &composition.timeline {
@@ -2539,4 +2546,1130 @@ pub fn compute_timeline_signature(composition: &CompositionV1) -> String {
     let mut h = Sha256::new();
     h.update(parts.join("|").as_bytes());
     hex::encode(h.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::ExtractedFileRecord;
+    use crate::composition::{
+        default_caption_style, AudioNormalizeConfig, CompositionAudio, CompositionCanvas,
+        CompositionCaptions, CompositionExportConfig, CompositionLayout, CompositionSource,
+        TimelineSegment,
+    };
+    use crate::download::tests::setup_fake_components;
+    use crate::installer::{model_receipt_path, InstallReceipt};
+    use crate::jobs::{compute_captions_idempotency_key, StartJobDisposition};
+    use crate::probe::{PreviewMode, ProbeInfo};
+    use crate::store::ProjectRepo;
+    use crate::url_intake;
+
+    fn test_hw_profile(cores: u32, ram_gb: u64) -> HardwareProfile {
+        HardwareProfile {
+            cpu_model: "Test Ryzen".into(),
+            physical_cores: cores,
+            logical_cores: cores * 2,
+            ram_bytes: Some((ram_gb * 1024 * 1024 * 1024) as f64),
+            windows_product: "Windows 11".into(),
+            windows_display_version: Some("24H2".into()),
+            windows_build: "26100".into(),
+            is_windows_n_kn: false,
+            webview2_version: Some("130.0".into()),
+            system_locale: "id-ID".into(),
+            timezone: "UTC+07:00".into(),
+            ac_power: Some(true),
+            power_plan: "Balanced".into(),
+            fingerprint: "test-fp-1".into(),
+            gpus: vec![],
+        }
+    }
+
+    fn setup_whisper_and_model_fixtures(
+        ws: &Path,
+        store: &LocalStore,
+        model_filename: &str,
+    ) -> (PathBuf, PathBuf) {
+        let fake_bin = crate::sidecars::test_fake_sidecar_bin();
+        assert!(fake_bin.is_file(), "fake_sidecar binary missing");
+        let fake_bytes = std::fs::read(&fake_bin).unwrap();
+        let fake_sha = hex::encode(Sha256::digest(&fake_bytes));
+        let fake_size = fake_bytes.len() as u64;
+
+        let w_dir = ws.join("bin").join("whisper-cli").join("v1.9.5");
+        std::fs::create_dir_all(&w_dir).unwrap();
+        let w_exe = w_dir.join("whisper-cli.exe");
+        std::fs::copy(&fake_bin, &w_exe).unwrap();
+        let w_files = vec![ExtractedFileRecord {
+            path: "whisper-cli.exe".to_string(),
+            sha256: fake_sha.clone(),
+            size_bytes: fake_size,
+        }];
+        let w_files_json = serde_json::to_string(&w_files).unwrap();
+        let w_receipt = InstallReceipt {
+            schema: 1,
+            component: "whisper-cli".to_string(),
+            version: "v1.9.5".to_string(),
+            kind: "bin".to_string(),
+            manifest_sequence: 1,
+            files: w_files,
+            installed_at: 1_700_000_000,
+        };
+        std::fs::write(
+            w_dir.join("install.json"),
+            serde_json::to_vec(&w_receipt).unwrap(),
+        )
+        .unwrap();
+        store
+            .set_component_installed_current(
+                "whisper-cli",
+                "v1.9.5",
+                "bin",
+                "bin/whisper-cli/v1.9.5",
+                1,
+                &w_files_json,
+                None,
+                1_700_000_000,
+            )
+            .unwrap();
+
+        let models_dir = ws.join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let model_path = models_dir.join(model_filename);
+        let dummy_model = b"GGML_FAKE_MODEL_WEIGHTS";
+        std::fs::write(&model_path, dummy_model).unwrap();
+        let m_sha = hex::encode(Sha256::digest(dummy_model));
+        let m_files = vec![ExtractedFileRecord {
+            path: model_filename.to_string(),
+            sha256: m_sha,
+            size_bytes: dummy_model.len() as u64,
+        }];
+        let m_files_json = serde_json::to_string(&m_files).unwrap();
+        let m_receipt = InstallReceipt {
+            schema: 1,
+            component: model_filename.to_string(),
+            version: "1.0.0".to_string(),
+            kind: "model".to_string(),
+            manifest_sequence: 1,
+            files: m_files,
+            installed_at: 1_700_000_000,
+        };
+        std::fs::write(
+            model_receipt_path(&models_dir, model_filename),
+            serde_json::to_vec(&m_receipt).unwrap(),
+        )
+        .unwrap();
+        store
+            .set_component_installed_current(
+                model_filename,
+                "1.0.0",
+                "model",
+                "models",
+                1,
+                &m_files_json,
+                None,
+                1_700_000_000,
+            )
+            .unwrap();
+
+        (w_exe, model_path)
+    }
+
+    fn setup_captions_project_fixture() -> (
+        tempfile::TempDir,
+        PathBuf,
+        LocalStore,
+        ProjectRecord,
+        CompositionV1,
+        JobCoordinator,
+    ) {
+        let tmp_parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let _ = std::fs::create_dir_all(&tmp_parent);
+        let tmp = tempfile::Builder::new()
+            .prefix("live_cap_e2e_")
+            .tempdir_in(&tmp_parent)
+            .unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let _ = setup_fake_components(&ws, &store);
+        let _ = setup_whisper_and_model_fixtures(&ws, &store, "ggml-small-q5_1.bin");
+
+        let parsed =
+            url_intake::parse_youtube_url("https://www.youtube.com/watch?v=aqz-KE-bpKQ").unwrap();
+        let info = ProbeInfo {
+            id: "aqz-KE-bpKQ".into(),
+            title: "Gaming Stream".into(),
+            channel: "Streamer".into(),
+            duration_seconds: 120,
+            live_status: Some("not_live".into()),
+            availability: Some("public".into()),
+            playable_in_embed: true,
+            was_live: false,
+            is_live: false,
+            estimated_bytes_per_second: Some(1_000_000.0),
+            has_avc1_1080p: true,
+            preview_mode: PreviewMode::Embed,
+        };
+        let repo = ProjectRepo::new(&store);
+        let proj = repo.create_from_probe(&parsed, &info).unwrap();
+        let proj = repo.update_range(&proj.id, 10_000, 22_000).unwrap();
+
+        let src_rel = "cache/youtube/aqz-KE-bpKQ/src.mp4".to_string();
+        let src_abs = ws.join(&src_rel);
+        std::fs::create_dir_all(src_abs.parent().unwrap()).unwrap();
+        std::fs::write(&src_abs, b"FAKE_SOURCE_MEDIA").unwrap();
+
+        let comp = CompositionV1 {
+            schema_version: 1,
+            id: proj.id.clone(),
+            canvas: CompositionCanvas {
+                width: 1080,
+                height: 1920,
+                fps: 30,
+            },
+            sources: vec![CompositionSource {
+                id: "src-1".into(),
+                provider: "youtube".into(),
+                video_id: "aqz-KE-bpKQ".into(),
+                path: src_rel,
+                preview_path: None,
+                absolute_start_ms: 5_000,
+                duration_ms: 30_000,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+            }],
+            timeline: vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 5_000,
+                out_ms: 17_000,
+            }],
+            layout: CompositionLayout::Fill {
+                crop: crate::composition::compute_centered_portrait_crop(1920, 1080),
+            },
+            captions: CompositionCaptions {
+                enabled: false,
+                status: "none".into(),
+                language: "id".into(),
+                words: vec![],
+                edits: vec![],
+                style: default_caption_style(),
+            },
+            overlays: vec![],
+            audio: CompositionAudio {
+                gain_db: 0.0,
+                normalize: AudioNormalizeConfig {
+                    enabled: false,
+                    target_lufs: -14.0,
+                },
+            },
+            template: None,
+            export: CompositionExportConfig {
+                preset: "standard".into(),
+                audio_kbps: 160,
+            },
+        };
+        let (canonical_json, hash) = canonicalize_and_hash(&comp).unwrap();
+        let _ = crate::composition::write_project_composition_file(&ws, &proj.id, &canonical_json);
+        let proj = repo
+            .save_composition(&proj.id, &canonical_json, &hash, "downloaded")
+            .unwrap();
+
+        (tmp, ws, store, proj, comp, JobCoordinator::new())
+    }
+
+    #[test]
+    fn test_dtw_preset_mapping_thread_cap_and_pinned_s3_flags() {
+        assert_eq!(canonical_dtw_preset(SpeechModel::Tiny), Some("tiny"));
+        assert_eq!(canonical_dtw_preset(SpeechModel::Base), Some("base"));
+        assert_eq!(canonical_dtw_preset(SpeechModel::SmallQ5_1), Some("small"));
+        assert_eq!(canonical_dtw_preset(SpeechModel::Small), Some("small"));
+        assert_eq!(canonical_dtw_preset(SpeechModel::Medium), Some("medium"));
+        assert_eq!(canonical_dtw_preset_from_name("unknown-custom-q4"), None);
+
+        assert_eq!(whisper_thread_count(0), 1);
+        assert_eq!(whisper_thread_count(4), 4);
+        assert_eq!(whisper_thread_count(6), 6);
+        assert_eq!(whisper_thread_count(16), 6);
+
+        let args = build_whisper_args(
+            Path::new("models/ggml-small-q5_1.bin"),
+            Path::new("cache/tmp/seg_0.wav"),
+            Path::new("cache/tmp/seg_0_whisper"),
+            8,
+            "id",
+            Some("small"),
+        );
+        assert!(args.windows(2).any(|w| w == ["-l", "id"]));
+        assert!(args.windows(2).any(|w| w == ["-dtw", "small"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "6"]));
+        for flag in ["-nfa", "-sow", "-sns", "-ojf", "--print-progress"] {
+            assert!(args.iter().any(|a| a == flag), "missing flag {}", flag);
+        }
+        assert!(!args.iter().any(|a| a == "--vad" || a == "-vm"));
+    }
+
+    #[test]
+    fn test_whisper_progress_parser_real_lines_monotonic_and_eta() {
+        let mut p = WhisperProgressParser::new(60.0, 1.5, 8.0);
+        assert!(p
+            .parse_line("whisper_init_from_file: loading model", 0.5)
+            .is_none());
+
+        let u0 = p
+            .parse_line("whisper_print_progress_callback: progress =   0%", 1.0)
+            .unwrap();
+        assert_eq!(u0.percent, 0);
+        assert!(u0.eta_seconds >= 8.0); // includes model load prior at 0%
+
+        let u1 = p
+            .parse_line("whisper_print_progress_callback: progress =  10%", 5.0)
+            .unwrap();
+        assert_eq!(u1.percent, 10);
+        assert_eq!(u1.audio_seconds_done, 6.0);
+        assert!(u1.eta_high_seconds >= u1.eta_low_seconds);
+
+        // Non-monotonic regression ignored
+        assert!(p
+            .parse_line("whisper_print_progress_callback: progress =   5%", 6.0)
+            .is_none());
+
+        let u2 = p
+            .parse_line("whisper_print_progress_callback: progress = 100%", 30.0)
+            .unwrap();
+        assert_eq!(u2.percent, 100);
+        assert_eq!(u2.eta_seconds, 0.0);
+    }
+
+    #[test]
+    fn test_converter_real_captured_json_subwords_punctuation_and_pad_center_filter() {
+        // Real captured token stream modeled directly from live_baseline_vad_off.json
+        // WAV covers padded range [8_000 .. 18_000] ms; clip trim is [10_000 .. 16_000] ms.
+        let captured_json = serde_json::json!({
+            "transcription": [
+                {
+                    "offsets": { "from": 0, "to": 9000 },
+                    "text": "intro oh suamran nih jum'at!",
+                    "tokens": [
+                        { "text": "[_BEG_]", "offsets": { "from": 0, "to": 0 }, "t_dtw": -1 },
+                        // Center = 8000 + 800 = 8800 < 10_000 -> dropped!
+                        { "text": " intro", "offsets": { "from": 0, "to": 1000 }, "t_dtw": 50 },
+                        // Center = 8000 + 2150 = 10_150 >= 10_000 -> kept! (t0=210*10+8000=10100ms, never offsets.from!)
+                        { "text": " oh", "offsets": { "from": 2000, "to": 2200 }, "t_dtw": 210 },
+                        { "text": " su", "offsets": { "from": 2200, "to": 2300 }, "t_dtw": 230 },
+                        { "text": "am", "offsets": { "from": 2300, "to": 2500 }, "t_dtw": 245 },
+                        { "text": "ran", "offsets": { "from": 2500, "to": 2700 }, "t_dtw": 265 },
+                        { "text": " nih", "offsets": { "from": 2800, "to": 3100 }, "t_dtw": 285 },
+                        { "text": " jum", "offsets": { "from": 3200, "to": 3400 }, "t_dtw": 325 },
+                        { "text": "'", "offsets": { "from": 3400, "to": 3420 }, "t_dtw": 340 },
+                        { "text": "at", "offsets": { "from": 3420, "to": 3600 }, "t_dtw": 350 },
+                        { "text": "!", "offsets": { "from": 3600, "to": 3620 }, "t_dtw": 360 },
+                        // Center = 8000 + 8500 = 16_500 > 16_000 -> dropped!
+                        { "text": " luar", "offsets": { "from": 8400, "to": 8800 }, "t_dtw": 840 },
+                        { "text": "[_TT_450]", "offsets": { "from": 8800, "to": 8800 }, "t_dtw": -1 }
+                    ]
+                }
+            ]
+        });
+
+        let out = convert_whisper_json_to_source_words(
+            &captured_json,
+            "src-1",
+            8_000,
+            10_000,
+            16_000,
+            true,
+        )
+        .unwrap();
+
+        assert!(out.dtw_self_check_passed);
+        let texts: Vec<&str> = out.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, vec!["oh", "suamran", "nih", "jum'at!"]);
+        assert_eq!(out.words[0].t0, 10_100); // 210 * 10 + 8000 (not offsets.from 2000!)
+        assert!(out.words.iter().all(|w| w.timing_source == "dtw"));
+        assert!(out.words.iter().all(|w| !w.id.is_empty()));
+    }
+
+    #[test]
+    fn test_converter_dtw_self_check_below_95_percent_degrades_non_fatally() {
+        // 19 tokens valid DTW out of 21 -> 90.48% < 95%
+        let mut tokens = Vec::new();
+        for i in 0..19 {
+            tokens.push(serde_json::json!({
+                "text": format!(" kata{}", i),
+                "offsets": { "from": i * 200, "to": i * 200 + 180 },
+                "t_dtw": i * 20
+            }));
+        }
+        for i in 19..21 {
+            tokens.push(serde_json::json!({
+                "text": format!(" miss{}", i),
+                "offsets": { "from": i * 200, "to": i * 200 + 180 },
+                "t_dtw": -1
+            }));
+        }
+        let json = serde_json::json!({
+            "transcription": [{
+                "offsets": { "from": 0, "to": 5000 },
+                "text": "kata...",
+                "tokens": tokens
+            }]
+        });
+
+        let out = convert_whisper_json_to_source_words(&json, "src-1", 0, 0, 5_000, true).unwrap();
+        assert!(!out.dtw_self_check_passed);
+        assert!(out.words.len() >= 19);
+        assert!(out.words.iter().all(|w| w.timing_source != "dtw"));
+    }
+
+    #[test]
+    fn test_hallucination_guard_blocklist_trailing_silence_and_loop_collapse() {
+        let tmp_parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let _ = std::fs::create_dir_all(&tmp_parent);
+        let tmp = tempfile::Builder::new()
+            .prefix("live_cap_e2e_")
+            .tempdir_in(&tmp_parent)
+            .unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        store
+            .set_setting(
+                SETTING_APP_CONFIG_CAPTION_BLOCKLIST,
+                r#"["terima kasih telah menonton","khusus klip beta"]"#,
+            )
+            .unwrap();
+        let blocklist = load_caption_phrase_blocklist(Some(&store));
+
+        let input = vec![
+            SourceTranscriptWord {
+                id: "1".into(),
+                t0: 1000,
+                t1: 1200,
+                text: "Main".into(),
+                timing_source: "dtw".into(),
+            },
+            // Repeated loop >= 4 consecutive words -> collapse to 1 & flag
+            SourceTranscriptWord {
+                id: "2".into(),
+                t0: 1300,
+                t1: 1400,
+                text: "ya".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "3".into(),
+                t0: 1400,
+                t1: 1500,
+                text: "ya,".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "4".into(),
+                t0: 1500,
+                t1: 1600,
+                text: "ya".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "5".into(),
+                t0: 1600,
+                t1: 1700,
+                text: "ya!".into(),
+                timing_source: "dtw".into(),
+            },
+            // Trailing silence outro hallucination -> dropped cleanly
+            SourceTranscriptWord {
+                id: "6".into(),
+                t0: 8000,
+                t1: 8200,
+                text: "Terima".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "7".into(),
+                t0: 8200,
+                t1: 8400,
+                text: "kasih".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "8".into(),
+                t0: 8400,
+                t1: 8600,
+                text: "telah".into(),
+                timing_source: "dtw".into(),
+            },
+            SourceTranscriptWord {
+                id: "9".into(),
+                t0: 8600,
+                t1: 9000,
+                text: "menonton.".into(),
+                timing_source: "dtw".into(),
+            },
+        ];
+
+        let (clean, stats) = apply_hallucination_guard(input, &blocklist);
+        assert_eq!(stats.loops_collapsed, 1);
+        assert_eq!(stats.blocklist_removed, 1);
+        let texts: Vec<&str> = clean.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, vec!["Main", "ya"]);
+    }
+
+    #[tokio::test]
+    async fn test_captions_pipeline_success_cache_hit_and_rtf_slow_suggestion() {
+        let (_tmp, ws, store, proj, comp, coordinator) = setup_captions_project_fixture();
+        let hw = test_hw_profile(4, 8);
+        let dev_prof = hw.device_profile_key();
+
+        let events_log: Arc<Mutex<Vec<JobEventPayload>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_c = events_log.clone();
+
+        let key1 = compute_captions_idempotency_key(&proj.id, "sig1", "small-q5_1", "id");
+        let (job1, token1) = match coordinator.begin_captions(&store, &proj.id, &key1).unwrap() {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started captions job"),
+        };
+
+        let out1 = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job1,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: token1,
+            event_sink: Arc::new(move |p| {
+                ev_c.lock().unwrap().push(p);
+            }),
+            extra_sidecar_env: vec![
+                ("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "success".into()),
+                ("CLIPPER_FAKE_WAV_TAG".into(), "same-clip".into()),
+            ],
+            stall_timeout_override: None,
+        })
+        .await
+        .expect("fake whisper captions pipeline should succeed");
+
+        assert!(!out1.cache_hit);
+        assert_eq!(out1.dominant_timing_source, "dtw");
+        // Fake whisper emitted: halo (merged), teman,, jum'at, + blocklisted trailing "terima kasih telah menonton"
+        assert_eq!(out1.diagnostics.blocklist_removed, 1);
+        assert_eq!(out1.word_count, 3);
+        assert!(ws.join(&out1.transcript_rel_path).is_file());
+
+        // Verify stages emitted in order
+        let logged = events_log.lock().unwrap();
+        assert!(logged.iter().any(|e| e.stage.id == "extract_audio"));
+        assert!(logged.iter().any(|e| e.stage.id == "transcribe"));
+        assert!(logged
+            .iter()
+            .any(|e| e.stage.id == "map" && e.state == "succeeded"));
+
+        // Second run with same WAV bytes hits transcript cache!
+        let key2 = compute_captions_idempotency_key(&proj.id, "sig2", "small-q5_1", "id");
+        let (job2, token2) = match coordinator.begin_captions(&store, &proj.id, &key2).unwrap() {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started second job"),
+        };
+        let out2 = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job2,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: token2,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![
+                (
+                    "CLIPPER_FAKE_WHISPER_SCENARIO".into(),
+                    "fail_if_called".into(),
+                ),
+                ("CLIPPER_FAKE_WAV_TAG".into(), "same-clip".into()),
+            ],
+            stall_timeout_override: None,
+        })
+        .await
+        .expect("second captions run should hit transcript cache");
+        assert!(out2.cache_hit);
+
+        // Two slow small-q5_1 runs (RTF > 1.5) -> suggests 'base' cleanly
+        let _ = crate::speech::record_transcribe_run_rtf(
+            &store,
+            &dev_prof,
+            SpeechModel::SmallQ5_1,
+            10.0,
+            20_000,
+        )
+        .unwrap();
+        let _ = crate::speech::record_transcribe_run_rtf(
+            &store,
+            &dev_prof,
+            SpeechModel::SmallQ5_1,
+            10.0,
+            20_000,
+        )
+        .unwrap();
+        let state_after =
+            crate::speech::resolve_speech_model_state(&store, hw.ram_bytes_u64()).unwrap();
+        assert!(state_after.downgrade_suggested);
+        assert_eq!(state_after.suggested_lighter_model, Some(SpeechModel::Base));
+        // Never auto-switched!
+        assert_eq!(state_after.active_model, SpeechModel::SmallQ5_1);
+    }
+
+    #[tokio::test]
+    async fn test_captions_pipeline_oom_malformed_stall_cancel_and_missing_component() {
+        let (_tmp, ws, store, proj, comp, coordinator) = setup_captions_project_fixture();
+        let hw = test_hw_profile(4, 8);
+        let dev_prof = hw.device_profile_key();
+
+        // 1. OOM -> E_TRANSCRIBE_OOM
+        let (job_oom, tok_oom) = match coordinator
+            .begin_captions(&store, &proj.id, "k-oom")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+        let err_oom = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job_oom,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: tok_oom,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "oom".into())],
+            stall_timeout_override: None,
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err_oom.error_code(), "E_TRANSCRIBE_OOM");
+
+        // 2. Malformed JSON -> E_TRANSCRIBE_FAILED
+        let (job_bad, tok_bad) = match coordinator
+            .begin_captions(&store, &proj.id, "k-bad")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+        let err_bad = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job_bad,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: tok_bad,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "malformed".into())],
+            stall_timeout_override: None,
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err_bad.error_code(), "E_TRANSCRIBE_FAILED");
+
+        // 3. Stall -> E_TRANSCRIBE_FAILED after short override timeout
+        let (job_stall, tok_stall) = match coordinator
+            .begin_captions(&store, &proj.id, "k-stall")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+        let err_stall = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job_stall,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: tok_stall,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "stall".into())],
+            stall_timeout_override: Some(Duration::from_millis(120)),
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err_stall.error_code(), "E_TRANSCRIBE_FAILED");
+
+        // 4. Cancel -> E_JOB_CANCELLED + cleanup cache/tmp/<job_id>
+        let (job_can, tok_can) = match coordinator
+            .begin_captions(&store, &proj.id, "k-can")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+        let jcan_id = job_can.id.clone();
+        let tok_c = tok_can.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            tok_c.cancel();
+        });
+        let err_can = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job_can,
+            project: proj.clone(),
+            composition: comp.clone(),
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: tok_can,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "cancel".into())],
+            stall_timeout_override: None,
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err_can.error_code(), "E_JOB_CANCELLED");
+        assert!(!job_temp_dir(&ws, &jcan_id).unwrap().exists());
+
+        // 5. Missing model -> E_COMPONENT_MISSING persisted in error_events
+        let _ = std::fs::remove_file(ws.join("models").join("ggml-small-q5_1.bin"));
+        let (job_miss, tok_miss) = match coordinator
+            .begin_captions(&store, &proj.id, "k-miss")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+        let err_miss = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job_miss,
+            project: proj,
+            composition: comp,
+            hw_profile: hw,
+            device_profile: dev_prof,
+            cancel_token: tok_miss,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![],
+            stall_timeout_override: None,
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err_miss.error_code(), "E_COMPONENT_MISSING");
+        let recorded = store.list_error_events(None, 20).unwrap();
+        assert!(recorded.iter().any(|e| e.code == "E_TRANSCRIBE_OOM"));
+        assert!(recorded.iter().any(|e| e.code == "E_COMPONENT_MISSING"));
+    }
+
+    #[tokio::test]
+    #[ignore = "Local-only real whisper-cli + FFmpeg 20s transcribe + burned caption export test"]
+    async fn test_live_whisper_20s_captions_and_burned_export() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let whisper_exe =
+            repo_root.join("spikes/s3-speech/bin/whisper-bin-x64/Release/whisper-cli.exe");
+        let model_file = repo_root.join("spikes/s3-speech/models/ggml-small-q5_1.bin");
+        let ffmpeg_dir = PathBuf::from(
+            std::env::var("CLIPPER_LIVE_FFMPEG_DIR").unwrap_or_else(|_| {
+                repo_root
+                    .join("spikes/s5-ffmpeg/bin/ffmpeg-release-shared/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0/bin")
+                    .to_string_lossy()
+                    .to_string()
+            }),
+        );
+        let sample_mp4 = std::env::var("CLIPPER_LIVE_SAMPLE_MP4")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| repo_root.join("spikes/s3-speech/downloads/gaming_live.mp4"));
+
+        assert!(whisper_exe.is_file(), "Missing {:?}", whisper_exe);
+        assert!(model_file.is_file(), "Missing {:?}", model_file);
+        assert!(sample_mp4.is_file(), "Missing {:?}", sample_mp4);
+        let ffmpeg_exe = ffmpeg_dir.join("ffmpeg.exe");
+        let ffprobe_exe = ffmpeg_dir.join("ffprobe.exe");
+        assert!(ffmpeg_exe.is_file() && ffprobe_exe.is_file());
+
+        let tmp_parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let _ = std::fs::create_dir_all(&tmp_parent);
+        let tmp = tempfile::Builder::new()
+            .prefix("live_cap_e2e_")
+            .tempdir_in(&tmp_parent)
+            .unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+
+        // Install real whisper-cli.exe into workspace bin/whisper-cli/v1.9.5/
+        let w_bytes = std::fs::read(&whisper_exe).unwrap();
+        let w_sha = hex::encode(Sha256::digest(&w_bytes));
+        let w_dir = ws.join("bin/whisper-cli/v1.9.5");
+        std::fs::create_dir_all(&w_dir).unwrap();
+        std::fs::copy(&whisper_exe, w_dir.join("whisper-cli.exe")).unwrap();
+        // Copy whisper sibling DLLs (whisper.dll / ggml*.dll) if present
+        if let Some(bin_dir) = whisper_exe.parent() {
+            if let Ok(rd) = std::fs::read_dir(bin_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("dll") {
+                        let _ = std::fs::copy(&p, w_dir.join(p.file_name().unwrap()));
+                    }
+                }
+            }
+        }
+        let w_files = vec![ExtractedFileRecord {
+            path: "whisper-cli.exe".into(),
+            sha256: w_sha,
+            size_bytes: w_bytes.len() as u64,
+        }];
+        let w_files_json = serde_json::to_string(&w_files).unwrap();
+        std::fs::write(
+            w_dir.join("install.json"),
+            serde_json::to_vec(&InstallReceipt {
+                schema: 1,
+                component: "whisper-cli".into(),
+                version: "v1.9.5".into(),
+                kind: "bin".into(),
+                manifest_sequence: 1,
+                files: w_files,
+                installed_at: 1_700_000_000,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        store
+            .set_component_installed_current(
+                "whisper-cli",
+                "v1.9.5",
+                "bin",
+                "bin/whisper-cli/v1.9.5",
+                1,
+                &w_files_json,
+                None,
+                1_700_000_000,
+            )
+            .unwrap();
+
+        // Copy real ggml-small-q5_1.bin into workspace models/
+        let m_bytes = std::fs::read(&model_file).unwrap();
+        let m_sha = hex::encode(Sha256::digest(&m_bytes));
+        let models_dir = ws.join("models");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        std::fs::copy(&model_file, models_dir.join("ggml-small-q5_1.bin")).unwrap();
+        let m_files = vec![ExtractedFileRecord {
+            path: "ggml-small-q5_1.bin".into(),
+            sha256: m_sha,
+            size_bytes: m_bytes.len() as u64,
+        }];
+        let m_files_json = serde_json::to_string(&m_files).unwrap();
+        std::fs::write(
+            model_receipt_path(&models_dir, "ggml-small-q5_1.bin"),
+            serde_json::to_vec(&InstallReceipt {
+                schema: 1,
+                component: "ggml-small-q5_1.bin".into(),
+                version: "1.9.5".into(),
+                kind: "model".into(),
+                manifest_sequence: 1,
+                files: m_files,
+                installed_at: 1_700_000_000,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        store
+            .set_component_installed_current(
+                "ggml-small-q5_1.bin",
+                "1.9.5",
+                "model",
+                "models",
+                1,
+                &m_files_json,
+                None,
+                1_700_000_000,
+            )
+            .unwrap();
+
+        // Use real FFmpeg override
+        store
+            .set_setting(
+                crate::resolver::SETTING_CUSTOM_FFMPEG_PATH,
+                &ffmpeg_exe.to_string_lossy(),
+            )
+            .unwrap();
+        store
+            .set_setting(crate::resolver::SETTING_CUSTOM_FFMPEG_WARNING, "true")
+            .unwrap();
+
+        let src_rel = "cache/live/sample_20s.mp4".to_string();
+        std::fs::create_dir_all(ws.join("cache/live")).unwrap();
+        let src_abs = ws.join(&src_rel);
+
+        let probe_src = std::process::Command::new(&ffprobe_exe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height:format=duration",
+                "-of",
+                "json",
+                &sample_mp4.to_string_lossy(),
+            ])
+            .output()
+            .expect("ffprobe sample_mp4");
+        assert!(probe_src.status.success());
+        let src_json: serde_json::Value = serde_json::from_slice(&probe_src.stdout).unwrap();
+        let has_video_stream = src_json["streams"]
+            .as_array()
+            .map(|arr| arr.iter().any(|s| s["codec_type"] == "video"))
+            .unwrap_or(false);
+
+        if has_video_stream {
+            std::fs::copy(&sample_mp4, &src_abs).unwrap();
+        } else {
+            // `gaming_live.mp4` is audio-only Indonesian speech; mux real 30s video stream so
+            // burned-in ASS video export runs against a valid AV container.
+            let video_donor =
+                repo_root.join("spikes/s1-downloader/results/s1b/cached_info_30s.mp4");
+            assert!(
+                video_donor.is_file(),
+                "Audio-only sample requires donor video {:?}",
+                video_donor
+            );
+            let mux_status = std::process::Command::new(&ffmpeg_exe)
+                .args([
+                    "-y",
+                    "-i",
+                    &video_donor.to_string_lossy(),
+                    "-i",
+                    &sample_mp4.to_string_lossy(),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-c",
+                    "copy",
+                    "-t",
+                    "30",
+                    &src_abs.to_string_lossy(),
+                ])
+                .status()
+                .expect("mux donor video with live audio");
+            assert!(mux_status.success(), "mux donor video + live audio failed");
+        }
+
+        let probe_final = std::process::Command::new(&ffprobe_exe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height",
+                "-of",
+                "json",
+                &src_abs.to_string_lossy(),
+            ])
+            .output()
+            .expect("ffprobe final sample");
+        assert!(probe_final.status.success());
+        let final_json: serde_json::Value = serde_json::from_slice(&probe_final.stdout).unwrap();
+        let v_stream = final_json["streams"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|s| s["codec_type"] == "video"))
+            .expect("video stream present");
+        let src_w = v_stream["width"].as_u64().unwrap_or(1920) as u32;
+        let src_h = v_stream["height"].as_u64().unwrap_or(1080) as u32;
+
+        let parsed =
+            url_intake::parse_youtube_url("https://www.youtube.com/watch?v=aqz-KE-bpKQ").unwrap();
+        let info = ProbeInfo {
+            id: "aqz-KE-bpKQ".into(),
+            title: "Live Indonesian 20s".into(),
+            channel: "Streamer".into(),
+            duration_seconds: 60,
+            live_status: Some("not_live".into()),
+            availability: Some("public".into()),
+            playable_in_embed: true,
+            was_live: false,
+            is_live: false,
+            estimated_bytes_per_second: Some(1_000_000.0),
+            has_avc1_1080p: true,
+            preview_mode: PreviewMode::Embed,
+        };
+        let repo = ProjectRepo::new(&store);
+        let proj = repo.create_from_probe(&parsed, &info).unwrap();
+
+        let comp = CompositionV1 {
+            schema_version: 1,
+            id: proj.id.clone(),
+            canvas: CompositionCanvas {
+                width: 1080,
+                height: 1920,
+                fps: 30,
+            },
+            sources: vec![CompositionSource {
+                id: "src-1".into(),
+                provider: "youtube".into(),
+                video_id: "aqz-KE-bpKQ".into(),
+                path: src_rel,
+                preview_path: None,
+                absolute_start_ms: 0,
+                duration_ms: 30_000,
+                width: src_w,
+                height: src_h,
+                fps: 30.0,
+            }],
+            timeline: vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 2_000,
+                out_ms: 22_000, // 20 s trimmed range
+            }],
+            layout: CompositionLayout::Fill {
+                crop: crate::composition::compute_centered_portrait_crop(src_w, src_h),
+            },
+            captions: CompositionCaptions {
+                enabled: true,
+                status: "none".into(),
+                language: "id".into(),
+                words: vec![],
+                edits: vec![],
+                style: crate::composition::caption_style_for_preset(
+                    crate::composition::CaptionStylePreset::Tebal,
+                ),
+            },
+            overlays: vec![],
+            audio: CompositionAudio {
+                gain_db: 0.0,
+                normalize: AudioNormalizeConfig {
+                    enabled: false,
+                    target_lufs: -14.0,
+                },
+            },
+            template: None,
+            export: CompositionExportConfig {
+                preset: "standard".into(),
+                audio_kbps: 160,
+            },
+        };
+        let (cjson, chash) = canonicalize_and_hash(&comp).unwrap();
+        let _ = crate::composition::write_project_composition_file(&ws, &proj.id, &cjson);
+        let proj = repo
+            .save_composition(&proj.id, &cjson, &chash, "downloaded")
+            .unwrap();
+
+        let hw = crate::hardware::probe_hardware_profile();
+        let dev_prof = hw.device_profile_key();
+        let coordinator = JobCoordinator::new();
+        let (cap_job, cap_tok) = match coordinator
+            .begin_captions(&store, &proj.id, "live-20s")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started"),
+        };
+
+        let cap_out = execute_captions_job(CaptionsRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: cap_job,
+            project: proj.clone(),
+            composition: comp,
+            hw_profile: hw.clone(),
+            device_profile: dev_prof.clone(),
+            cancel_token: cap_tok,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![],
+            stall_timeout_override: None,
+        })
+        .await
+        .expect("real whisper 20s captions should succeed");
+
+        eprintln!(
+            "[LIVE_CAPTIONS] words={} dtw_passed={} dtw_ratio={:.2} rtf={:.2}",
+            cap_out.word_count,
+            cap_out.diagnostics.dtw_self_check_passed,
+            cap_out.diagnostics.dtw_ratio,
+            cap_out.diagnostics.measured_rtf
+        );
+        assert!(cap_out.word_count >= 5);
+        assert!(cap_out.diagnostics.dtw_self_check_passed);
+        assert_eq!(cap_out.dominant_timing_source, "dtw");
+
+        // Reload updated composition and export with burned ASS captions!
+        let updated_json = repo.get_composition_json(&proj.id).unwrap().unwrap();
+        let updated_comp: CompositionV1 = serde_json::from_str(&updated_json).unwrap();
+        assert_eq!(updated_comp.captions.status, "ready");
+        let (_, updated_hash) = canonicalize_and_hash(&updated_comp).unwrap();
+
+        let (exp_job, exp_tok) = match coordinator
+            .begin_export(&store, &proj.id, "live-exp-cap")
+            .unwrap()
+        {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started export"),
+        };
+        let exp_out =
+            crate::export_pipeline::execute_export_job(crate::export_pipeline::ExportRunParams {
+                ws_root: ws.clone(),
+                store: store.clone(),
+                coordinator,
+                job: exp_job,
+                project: proj,
+                composition: updated_comp,
+                composition_hash: updated_hash,
+                hw_profile: hw,
+                device_profile: dev_prof,
+                output_dir: ws.join("live_exports"),
+                free_space_override: None,
+                cancel_token: exp_tok,
+                event_sink: Arc::new(|_| {}),
+                extra_sidecar_env: vec![],
+                ticket_provider: Box::new(crate::export_pipeline::FakeTicketProvider),
+                source_has_audio: true,
+            })
+            .await
+            .expect("live FFmpeg export with burned ASS captions must succeed");
+
+        eprintln!(
+            "[LIVE_BURN_EXPORT] path={} bytes={} encoder={} x_rt={:.2}",
+            exp_out.output_path,
+            exp_out.file_size_bytes,
+            exp_out.encoder_used,
+            exp_out.render_x_realtime
+        );
+        assert!(Path::new(&exp_out.output_path).is_file());
+        assert!(exp_out.file_size_bytes > 50_000);
+
+        let probe_out = std::process::Command::new(&ffprobe_exe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height:format=duration",
+                "-of",
+                "json",
+                &exp_out.output_path,
+            ])
+            .output()
+            .unwrap();
+        assert!(probe_out.status.success());
+        let pj: serde_json::Value = serde_json::from_slice(&probe_out.stdout).unwrap();
+        let dur: f64 = pj["format"]["duration"].as_str().unwrap().parse().unwrap();
+        assert!(
+            (dur - 20.0).abs() < 0.5,
+            "expected ~20s export, got {}",
+            dur
+        );
+    }
 }

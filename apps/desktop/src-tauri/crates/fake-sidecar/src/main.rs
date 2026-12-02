@@ -338,10 +338,148 @@ fn handle_ffmpeg_thumbnails(args: &[String]) {
     let _ = out.flush();
 }
 
+fn handle_ffmpeg_extract_audio(args: &[String]) {
+    let scenario =
+        env::var("CLIPPER_FAKE_EXTRACT_SCENARIO").unwrap_or_else(|_| "success".to_string());
+    if scenario == "fail" {
+        eprintln!("ffmpeg: error decoding audio stream");
+        std::process::exit(1);
+    }
+    let out_path = args.last().cloned().unwrap_or_else(|| "seg_0.wav".to_string());
+    let mut out = std::io::stdout().lock();
+    for us in [4_000_000u64, 12_000_000] {
+        let _ = writeln!(out, "out_time_us={}", us);
+        let _ = writeln!(out, "speed=10.0x");
+        let _ = writeln!(out, "progress=continue");
+        let _ = out.flush();
+    }
+    let _ = writeln!(out, "progress=end");
+    let _ = out.flush();
+
+    let p = PathBuf::from(&out_path);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tag = env::var("CLIPPER_FAKE_WAV_TAG").unwrap_or_else(|_| "default".to_string());
+    let mut wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    wav.extend_from_slice(tag.as_bytes());
+    let _ = std::fs::write(p, wav);
+}
+
+fn handle_whisper_cli(args: &[String]) {
+    let scenario =
+        env::var("CLIPPER_FAKE_WHISPER_SCENARIO").unwrap_or_else(|_| "success".to_string());
+    let out_prefix = arg_value(args, "-of").unwrap_or_else(|| "seg_0_whisper".to_string());
+    let json_path = PathBuf::from(format!("{}.json", out_prefix));
+
+    if let Some(parent) = json_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    match scenario.as_str() {
+        "oom" => {
+            eprintln!("ggml_malloc: failed to allocate memory (out of memory)");
+            std::process::exit(1);
+        }
+        "stall" => {
+            eprintln!("whisper_print_progress_callback: progress =   0%");
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+        "cancel" => {
+            let exe = env::current_exe().expect("current exe");
+            let _child = Command::new(&exe)
+                .args(["--mode", "sleep", "30000"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            eprintln!("whisper_print_progress_callback: progress =   5%");
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+        "malformed" => {
+            eprintln!("whisper_print_progress_callback: progress = 100%");
+            let _ = std::fs::write(&json_path, b"{not valid json");
+        }
+        "slow" => {
+            let delay_ms: u64 = env::var("CLIPPER_FAKE_WHISPER_DELAY_MS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(60);
+            for pct in [10, 40, 75, 100] {
+                eprintln!("whisper_print_progress_callback: progress = {:3}%", pct);
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            let json = r#"{
+              "transcription": [
+                {
+                  "offsets": { "from": 2000, "to": 6000 },
+                  "text": " halo semua ini tes lambat",
+                  "tokens": [
+                    { "text": "[_BEG_]", "offsets": { "from": 2000, "to": 2000 }, "t_dtw": -1 },
+                    { "text": " ha", "offsets": { "from": 2000, "to": 2200 }, "t_dtw": 220 },
+                    { "text": "lo", "offsets": { "from": 2200, "to": 2400 }, "t_dtw": 235 },
+                    { "text": " semua", "offsets": { "from": 2500, "to": 3100 }, "t_dtw": 270 }
+                  ]
+                }
+              ]
+            }"#;
+            let _ = std::fs::write(&json_path, json.as_bytes());
+        }
+        "low_dtw" => {
+            eprintln!("whisper_print_progress_callback: progress = 100%");
+            let json = r#"{
+              "transcription": [
+                {
+                  "offsets": { "from": 2000, "to": 5000 },
+                  "text": " tes dtw gagal semua kata",
+                  "tokens": [
+                    { "text": " tes", "offsets": { "from": 2000, "to": 2400 }, "t_dtw": -1 },
+                    { "text": " dtw", "offsets": { "from": 2450, "to": 2800 }, "t_dtw": -1 },
+                    { "text": " gagal", "offsets": { "from": 2900, "to": 3400 }, "t_dtw": -1 },
+                    { "text": " semua", "offsets": { "from": 3500, "to": 4000 }, "t_dtw": 360 }
+                  ]
+                }
+              ]
+            }"#;
+            let _ = std::fs::write(&json_path, json.as_bytes());
+        }
+        _ => {
+            for pct in [10, 50, 100] {
+                eprintln!("whisper_print_progress_callback: progress = {:3}%", pct);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let json = r#"{
+              "transcription": [
+                {
+                  "offsets": { "from": 2000, "to": 8000 },
+                  "text": " halo teman jumpa lagi terima kasih telah menonton",
+                  "tokens": [
+                    { "text": "[_BEG_]", "offsets": { "from": 2000, "to": 2000 }, "t_dtw": -1 },
+                    { "text": " ha", "offsets": { "from": 2000, "to": 2200 }, "t_dtw": 210 },
+                    { "text": "lo", "offsets": { "from": 2200, "to": 2400 }, "t_dtw": 225 },
+                    { "text": " teman", "offsets": { "from": 2600, "to": 3100 }, "t_dtw": 270 },
+                    { "text": ",", "offsets": { "from": 3100, "to": 3150 }, "t_dtw": 310 },
+                    { "text": " jum", "offsets": { "from": 3200, "to": 3500 }, "t_dtw": 330 },
+                    { "text": "'", "offsets": { "from": 3500, "to": 3520 }, "t_dtw": 350 },
+                    { "text": "at", "offsets": { "from": 3520, "to": 3700 }, "t_dtw": 355 },
+                    { "text": " terima", "offsets": { "from": 4000, "to": 4300 }, "t_dtw": 410 },
+                    { "text": " kasih", "offsets": { "from": 4350, "to": 4650 }, "t_dtw": 440 },
+                    { "text": " telah", "offsets": { "from": 4700, "to": 4950 }, "t_dtw": 475 },
+                    { "text": " menonton", "offsets": { "from": 5000, "to": 5400 }, "t_dtw": 505 },
+                    { "text": "[_TT_250]", "offsets": { "from": 5400, "to": 5400 }, "t_dtw": -1 }
+                  ]
+                }
+              ]
+            }"#;
+            let _ = std::fs::write(&json_path, json.as_bytes());
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    // Production-flag dispatch for M1.4/M1.5 tests using real CLI argument arrays:
+    // Production-flag dispatch for M1.4/M1.5/M1.6 tests using real CLI argument arrays:
     if args.iter().any(|a| a == "-J") {
         handle_ytdlp_probe(&args);
         return;
@@ -356,6 +494,14 @@ fn main() {
     }
     if args.iter().any(|a| a.contains("thumb_%04d.jpg")) {
         handle_ffmpeg_thumbnails(&args);
+        return;
+    }
+    if args.iter().any(|a| a == "pcm_s16le") {
+        handle_ffmpeg_extract_audio(&args);
+        return;
+    }
+    if args.iter().any(|a| a == "-ojf") {
+        handle_whisper_cli(&args);
         return;
     }
     if args.iter().any(|a| a == "pipe:1") {

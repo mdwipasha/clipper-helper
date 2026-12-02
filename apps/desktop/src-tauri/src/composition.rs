@@ -1290,4 +1290,287 @@ mod tests {
         bad_path.sources[0].path = "cache/../secret.mp4".into();
         assert!(validate_composition(&bad_path).is_err());
     }
+
+    fn make_sample_transcript() -> SourceTranscript {
+        SourceTranscript {
+            schema_version: 1,
+            project_id: "proj-1".to_string(),
+            source_id: "src-1".to_string(),
+            model: "small-q5_1".to_string(),
+            language: "id".to_string(),
+            dtw_preset: Some("small".to_string()),
+            cache_key: "transcript_abc".to_string(),
+            coverage: vec![[10_000, 30_000]],
+            words: vec![
+                crate::captions::SourceTranscriptWord {
+                    id: "w_1".into(),
+                    t0: 10_500,
+                    t1: 11_000,
+                    text: "halo".into(),
+                    timing_source: "dtw".into(),
+                },
+                crate::captions::SourceTranscriptWord {
+                    id: "w_2".into(),
+                    t0: 11_200,
+                    t1: 11_800,
+                    text: "semuanya".into(),
+                    timing_source: "dtw".into(),
+                },
+                crate::captions::SourceTranscriptWord {
+                    id: "w_3".into(),
+                    t0: 25_000,
+                    t1: 25_500,
+                    text: "mantap".into(),
+                    timing_source: "dtw".into(),
+                },
+            ],
+            diagnostics: crate::captions::TranscriptDiagnostics {
+                total_text_tokens: 3,
+                dtw_valid_tokens: 3,
+                dtw_ratio: 1.0,
+                dtw_self_check_passed: true,
+                blocklist_removed: 0,
+                loops_collapsed: 0,
+                measured_rtf: 0.5,
+                downgrade_suggested: false,
+            },
+            created_at: 1_700_000_000.0,
+        }
+    }
+
+    #[test]
+    fn test_caption_derivation_shrink_extend_stale_and_edits_survive_retrim() {
+        let tr = make_sample_transcript();
+        let edits = vec![
+            CaptionEdit {
+                word_id: "w_1".into(),
+                text: Some("Hai!".into()),
+                t0: Some(10_650.0), // nudged +150ms in SOURCE ms
+                t1: Some(11_150.0),
+                deleted: None,
+                inserted_after: None,
+            },
+            CaptionEdit {
+                word_id: "ins_split".into(),
+                text: Some("kawan".into()),
+                t0: Some(11_160.0),
+                t1: Some(11_250.0),
+                deleted: None,
+                inserted_after: Some("w_1".into()),
+            },
+            CaptionEdit {
+                word_id: "w_2".into(),
+                text: None,
+                t0: None,
+                t1: None,
+                deleted: Some(true),
+                inserted_after: None,
+            },
+        ];
+
+        // 1. Original [10_000, 30_000]
+        let mut comp = CompositionV1 {
+            schema_version: 1,
+            id: "proj-1".into(),
+            canvas: CompositionCanvas {
+                width: 1080,
+                height: 1920,
+                fps: 30,
+            },
+            sources: vec![CompositionSource {
+                id: "src-1".into(),
+                provider: "youtube".into(),
+                video_id: "vid12345678".into(),
+                path: "cache/src.mp4".into(),
+                preview_path: None,
+                absolute_start_ms: 0,
+                duration_ms: 60_000,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+            }],
+            timeline: vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 10_000,
+                out_ms: 30_000,
+            }],
+            layout: CompositionLayout::Fill {
+                crop: compute_centered_portrait_crop(1920, 1080),
+            },
+            captions: CompositionCaptions {
+                enabled: true,
+                status: "none".into(),
+                language: "id".into(),
+                words: vec![],
+                edits: edits.clone(),
+                style: default_caption_style(),
+            },
+            overlays: vec![],
+            audio: CompositionAudio {
+                gain_db: 0.0,
+                normalize: AudioNormalizeConfig {
+                    enabled: false,
+                    target_lufs: -14.0,
+                },
+            },
+            template: None,
+            export: CompositionExportConfig {
+                preset: "standard".into(),
+                audio_kbps: 160,
+            },
+        };
+
+        sync_composition_captions_from_transcript(&mut comp, Some(&tr));
+        assert_eq!(comp.captions.status, "ready");
+        assert_eq!(comp.captions.words.len(), 3); // w_1 ("Hai!"), ins_split ("kawan"), w_3 ("mantap")
+        assert_eq!(comp.captions.words[0].text, "Hai!");
+        assert_eq!(comp.captions.words[0].t0, 650.0); // 10_650 - 10_000
+        assert_eq!(comp.captions.words[1].id, "ins_split");
+        assert_eq!(comp.captions.words[2].text, "mantap");
+
+        // 2. Shrink trim to [10_200, 20_000] -> stays 'ready', drops w_3 (outside 20s), keeps edits!
+        comp.timeline[0].in_ms = 10_200;
+        comp.timeline[0].out_ms = 20_000;
+        sync_composition_captions_from_transcript(&mut comp, Some(&tr));
+        assert_eq!(comp.captions.status, "ready");
+        assert_eq!(comp.captions.words.len(), 2);
+        assert_eq!(comp.captions.words[0].text, "Hai!");
+        assert_eq!(comp.captions.words[0].t0, 450.0); // 10_650 - 10_200
+        assert_eq!(comp.captions.words[1].text, "kawan");
+
+        // 3. Extend trim to [10_000, 35_000] beyond coverage [10_000, 30_000] -> 'stale'
+        comp.timeline[0].in_ms = 10_000;
+        comp.timeline[0].out_ms = 35_000;
+        sync_composition_captions_from_transcript(&mut comp, Some(&tr));
+        assert_eq!(comp.captions.status, "stale");
+    }
+
+    #[test]
+    fn test_caption_word_grouping_and_dtw_animation_fallback() {
+        let mut style = caption_style_for_preset(CaptionStylePreset::Tebal);
+        style.max_words_per_line = 2;
+        style.max_lines = 2;
+        style.uppercase = true;
+
+        let dtw_words = vec![
+            CaptionWord {
+                id: "1".into(),
+                t0: 100.0,
+                t1: 300.0,
+                text: "gas🔥".into(),
+                timing_source: "dtw".into(),
+            },
+            CaptionWord {
+                id: "2".into(),
+                t0: 320.0,
+                t1: 600.0,
+                text: "bro!".into(),
+                timing_source: "dtw".into(),
+            },
+            CaptionWord {
+                id: "3".into(),
+                t0: 1500.0, // >700ms gap splits line AND cue
+                t1: 1900.0,
+                text: "mantap".into(),
+                timing_source: "dtw".into(),
+            },
+        ];
+
+        assert_eq!(
+            effective_caption_animation("word_highlight", &dtw_words),
+            "word_highlight"
+        );
+        let non_dtw_words = vec![CaptionWord {
+            id: "1".into(),
+            t0: 100.0,
+            t1: 500.0,
+            text: "halo".into(),
+            timing_source: "interpolated".into(),
+        }];
+        assert_eq!(
+            effective_caption_animation("word_highlight", &non_dtw_words),
+            "phrase"
+        );
+
+        let cues = group_caption_words_into_cues(&dtw_words, &style);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].lines[0].text, "GAS BRO!");
+        assert_eq!(cues[1].lines[0].text, "MANTAP");
+    }
+
+    #[test]
+    fn test_caption_validation_rejects_bad_times_words_and_fonts() {
+        let mut comp = CompositionV1 {
+            schema_version: 1,
+            id: "proj-1".into(),
+            canvas: CompositionCanvas {
+                width: 1080,
+                height: 1920,
+                fps: 30,
+            },
+            sources: vec![CompositionSource {
+                id: "src-1".into(),
+                provider: "youtube".into(),
+                video_id: "vid12345678".into(),
+                path: "cache/src.mp4".into(),
+                preview_path: None,
+                absolute_start_ms: 0,
+                duration_ms: 30_000,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+            }],
+            timeline: vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 0,
+                out_ms: 10_000,
+            }],
+            layout: CompositionLayout::Fill {
+                crop: compute_centered_portrait_crop(1920, 1080),
+            },
+            captions: CompositionCaptions {
+                enabled: true,
+                status: "ready".into(),
+                language: "id".into(),
+                words: vec![
+                    CaptionWord {
+                        id: "w2".into(),
+                        t0: 500.0,
+                        t1: 800.0,
+                        text: "kedua".into(),
+                        timing_source: "dtw".into(),
+                    },
+                    CaptionWord {
+                        id: "w1".into(),
+                        t0: 200.0, // non-monotonic!
+                        t1: 400.0,
+                        text: "pertama".into(),
+                        timing_source: "dtw".into(),
+                    },
+                ],
+                edits: vec![],
+                style: default_caption_style(),
+            },
+            overlays: vec![],
+            audio: CompositionAudio {
+                gain_db: 0.0,
+                normalize: AudioNormalizeConfig {
+                    enabled: false,
+                    target_lufs: -14.0,
+                },
+            },
+            template: None,
+            export: CompositionExportConfig {
+                preset: "standard".into(),
+                audio_kbps: 160,
+            },
+        };
+        assert!(validate_composition(&comp).is_err());
+
+        comp.captions.words.clear();
+        comp.captions.style.font_family = "Comic Sans MS".into();
+        assert!(validate_composition(&comp).is_err());
+    }
 }

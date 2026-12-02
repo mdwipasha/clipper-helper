@@ -1616,4 +1616,164 @@ mod tests {
         let size2 = estimate_output_size_bytes(60_000, ExportPreset::SmallFile, 160);
         assert_eq!(size2, 19_950_000);
     }
+
+    // --- Part 5 & 6: ASS captions burn-in, escaping, fonts, and crop parity ---
+
+    #[test]
+    fn test_escape_filter_path_spaces_unicode_and_single_quotes() {
+        assert_eq!(
+            escape_filter_path(r"C:\Users\Joko & Budi\Proyek 'M1'\captions.ass"),
+            r"C\:/Users/Joko & Budi/Proyek \'M1\'/captions.ass"
+        );
+        assert_eq!(
+            escape_filter_path(r"D:\Klip\Suara 🔥\fonts"),
+            r"D\:/Klip/Suara 🔥/fonts"
+        );
+    }
+
+    #[test]
+    fn test_ass_text_escaping_and_emoji_stripping() {
+        let escaped = escape_ass_text("halo {\\pos(0,0)} \\tes\nbaris2🔥");
+        assert_eq!(escaped, r"halo \{\\pos(0,0)\} \\tes\Nbaris2");
+        assert!(!escaped.contains('🔥'));
+    }
+
+    #[test]
+    fn test_ass_generation_phrase_vs_word_highlight_dtw_fallback_and_missing_font() {
+        let src = make_test_source(1920, 1080, 60.0, 30_000);
+        let crop = crate::composition::compute_centered_portrait_crop(1920, 1080);
+        let mut comp = make_test_comp(
+            src,
+            vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 0,
+                out_ms: 10_000,
+            }],
+            crop,
+            30,
+            0.0,
+        );
+        comp.captions.enabled = true;
+        comp.captions.status = "ready".into();
+        comp.captions.style.animation = "word_highlight".into();
+        comp.captions.words = vec![
+            crate::composition::CaptionWord {
+                id: "w1".into(),
+                t0: 200.0,
+                t1: 600.0,
+                text: "Halo".into(),
+                timing_source: "dtw".into(),
+            },
+            crate::composition::CaptionWord {
+                id: "w2".into(),
+                t0: 800.0,
+                t1: 1200.0,
+                text: "semua!".into(),
+                timing_source: "dtw".into(),
+            },
+        ];
+
+        let fonts_dir = resolve_bundled_fonts_dir(None).expect("bundled OFL fonts must exist");
+
+        // 1. DTW words -> Karaoke {\k...} tags
+        let ass_dtw = generate_ass_script(&comp, &fonts_dir).unwrap();
+        assert!(ass_dtw.contains("PlayResX: 1080"));
+        assert!(ass_dtw.contains("PlayResY: 1920"));
+        assert!(ass_dtw.contains("Style: Karaoke,Montserrat,"));
+        assert!(ass_dtw.contains(r"{\k40}Halo"));
+        assert!(ass_dtw.contains(r"{\k20}")); // 200ms inter-word gap
+        assert!(ass_dtw.contains(r"{\k40}semua!"));
+
+        // 2. Non-DTW words with animation='word_highlight' MUST fall back cleanly to 'phrase' (no \k)
+        comp.captions.words[1].timing_source = "interpolated".into();
+        let ass_fallback = generate_ass_script(&comp, &fonts_dir).unwrap();
+        assert!(ass_fallback.contains(",Default,,0,0,0,,{\\fad(80,40)}Halo semua!"));
+        assert!(!ass_fallback.contains(r"\k"));
+
+        // 3. Missing / disallowed font fails loudly (never silent fallback)
+        let missing_dir = tempfile::TempDir::new().unwrap();
+        let err_missing = generate_ass_script(&comp, missing_dir.path()).unwrap_err();
+        assert!(matches!(err_missing, RenderBuildError::MissingFont(_)));
+
+        comp.captions.style.font_family = "ComicSans".into();
+        let err_disallowed = generate_ass_script(&comp, &fonts_dir).unwrap_err();
+        assert!(matches!(err_disallowed, RenderBuildError::MissingFont(_)));
+    }
+
+    #[test]
+    fn test_build_ffmpeg_args_with_captions_preserves_crop_scale_and_disabled_parity() {
+        let src = make_test_source(1920, 1080, 60.0, 30_000);
+        let crop = crate::composition::compute_centered_portrait_crop(1920, 1080);
+        let mut comp = make_test_comp(
+            src,
+            vec![TimelineSegment {
+                id: "seg-1".into(),
+                source_id: "src-1".into(),
+                in_ms: 5_000,
+                out_ms: 15_000,
+            }],
+            crop,
+            30,
+            0.0,
+        );
+
+        let inp = Path::new(r"C:\ws\in.mp4");
+        let outp = Path::new(r"C:\ws\out.mp4");
+
+        // Disabled captions: build_ffmpeg_args and build_ffmpeg_args_with_captions are byte-identical
+        let plan_base = build_ffmpeg_args(
+            &comp,
+            VideoEncoder::H264Amf,
+            ExportPreset::Standard,
+            inp,
+            outp,
+            true,
+        )
+        .unwrap();
+        let plan_with_unused_burn = build_ffmpeg_args_with_captions(
+            &comp,
+            VideoEncoder::H264Amf,
+            ExportPreset::Standard,
+            inp,
+            outp,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(plan_base.args, plan_with_unused_burn.args);
+        assert!(!plan_base.video_filter_graph.contains("ass=filename="));
+
+        // Enabled captions: injects ass=filename='...':fontsdir='...' WITHOUT altering crop or scale
+        comp.captions.enabled = true;
+        comp.captions.status = "ready".into();
+        comp.captions.words = vec![crate::composition::CaptionWord {
+            id: "w1".into(),
+            t0: 100.0,
+            t1: 500.0,
+            text: "Tes".into(),
+            timing_source: "dtw".into(),
+        }];
+        let fonts_dir = resolve_bundled_fonts_dir(None).unwrap();
+        let burn = CaptionBurnIn {
+            ass_path: PathBuf::from(r"C:\ws\cache\tmp\job1\captions.ass"),
+            fonts_dir,
+        };
+        let plan_cap = build_ffmpeg_args_with_captions(
+            &comp,
+            VideoEncoder::H264Amf,
+            ExportPreset::Standard,
+            inp,
+            outp,
+            true,
+            None,
+            Some(&burn),
+        )
+        .unwrap();
+        assert!(plan_cap.video_filter_graph.contains(
+            "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30,ass=filename="
+        ));
+        assert!(plan_cap.video_filter_graph.contains(":fontsdir='"));
+    }
 }
