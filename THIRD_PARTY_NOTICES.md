@@ -16,7 +16,10 @@ The following external binaries and models are bundled with the installer or dis
 | **whisper.cpp** | `whisper.exe` | `v1.7.1` (pinned) | [whisper.cpp GitHub](https://github.com/ggerganov/whisper.cpp) | **MIT** | Pinned per architecture probe | ~8.5 MB | Signed Manifest (`get-component-manifest`) |
 | **Whisper Model (Base)** | `ggml-base.bin` | OpenAI Whisper GGML | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | **MIT** | `d4e5...` (verified on fetch) | ~142 MB | On-demand fetch (verified hash) |
 | **Whisper Model (Small)**| `ggml-small.bin` | OpenAI Whisper GGML | [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | **MIT** | `5535...` (verified on fetch) | ~466 MB | On-demand fetch (verified hash) |
-| **Montserrat Font** | `Montserrat[wght].ttf` | Google Fonts (Variable) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/montserrat) | **SIL OFL 1.1** | `a9b2...` (bundled) | 744 KB | Installer asset bundle |
+| **Montserrat Font** | `Montserrat-Bold.ttf` | Google Fonts (SIL OFL) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/montserrat) | **SIL OFL 1.1** | `0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7` | 727 KB | Bundled (`resources/fonts/`) |
+| **Poppins Font** | `Poppins-Bold.ttf` | Google Fonts (SIL OFL) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/poppins) | **SIL OFL 1.1** | `983676516167748b74de6f4771fb384c664fd913acb8b471122ecacf5da5ea6c` | 152 KB | Bundled (`resources/fonts/`) |
+| **Inter Font** | `Inter-Bold.ttf` | Google Fonts (SIL OFL) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/inter) | **SIL OFL 1.1** | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | 856 KB | Bundled (`resources/fonts/`) |
+| **Anton Font** | `Anton-Regular.ttf` | Google Fonts (SIL OFL) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/anton) | **SIL OFL 1.1** | `a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab` | 167 KB | Bundled (`resources/fonts/`) |
 
 ---
 
@@ -93,9 +96,9 @@ licenses/
 - **Model Weights Notice:** The Whisper model weights distributed by OpenAI are licensed under the MIT License ([OpenAI Whisper](https://github.com/openai/whisper)).
 
 ### 3.5 Typography & Caption Fonts
-- **Fonts:** Montserrat, Poppins, Inter, Anton.
+- **Fonts:** Montserrat (`Montserrat-Bold.ttf`), Poppins (`Poppins-Bold.ttf`), Inter (`Inter-Bold.ttf`), Anton (`Anton-Regular.ttf`), bundled under `apps/desktop/src-tauri/resources/fonts/` (with `OFL.txt` and `SHA256SUMS.txt`).
 - **License:** SIL Open Font License 1.1 (OFL-1.1).
-- **Restrictions:** Font software is not sold by itself; reserved font names are preserved.
+- **Restrictions:** Font software is not sold by itself; reserved font names are preserved. Bundled pure-typography TTF files omit color emoji bitmap tables; MVP captions strip emoji before ASS rendering.
 
 ### 3.6 Rust & Node.js Ecosystem Libraries
 Clipper Helper incorporates open-source libraries from the Rust crate ecosystem (e.g., Tauri, Tokio, Serde, Specta, Tracing, Rusqlite) and npm ecosystem (e.g., React, TailwindCSS, Zustand, TanStack Query). All such dependencies are licensed under permissive open-source licenses (MIT, Apache-2.0, or BSD). Full automated manifests are generated during CI build using `cargo-about` and `license-checker`.
