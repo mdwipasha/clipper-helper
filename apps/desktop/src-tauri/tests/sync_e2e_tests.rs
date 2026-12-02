@@ -715,6 +715,15 @@ fn goertzel_mag(samples: &[f64], sample_rate: f64, freq: f64) -> f64 {
     (q1 * q1 + q2 * q2 - coeff * q1 * q2).sqrt()
 }
 
+fn decode_s16le_mono_f64(bytes: &[u8]) -> Vec<f64> {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b) as f64 / 32768.0)
+        .collect()
+}
+
 fn detect_audio_beeps(ffmpeg_exe: &Path, media_path: &Path) -> Vec<BeepOnset> {
     let out = Command::new(ffmpeg_exe)
         .args([
@@ -735,11 +744,7 @@ fn detect_audio_beeps(ffmpeg_exe: &Path, media_path: &Path) -> Vec<BeepOnset> {
         .expect("decode pcm audio");
     assert!(out.status.success(), "pcm decode failed");
 
-    let samples: Vec<f64> = out
-        .stdout
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
-        .collect();
+    let samples = decode_s16le_mono_f64(&out.stdout);
 
     // 5 ms RMS windows (240 samples @ 48 kHz) for fine onset accuracy
     let win = 240usize;
@@ -1548,11 +1553,7 @@ async fn test_sync_6_audio_edge_cases() {
             ])
             .output()
             .unwrap();
-        let samples: Vec<f64> = out
-            .stdout
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0)
-            .collect();
+        let samples = decode_s16le_mono_f64(&out.stdout);
         (samples.iter().map(|s| s * s).sum::<f64>() / samples.len().max(1) as f64).sqrt()
     };
     let ratio = compute_rms(&out_6db) / compute_rms(&out_0db).max(1e-6);
