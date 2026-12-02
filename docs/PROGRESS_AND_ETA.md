@@ -25,7 +25,7 @@ Free local operation. Download-only: fetches the chosen range and constructs the
 | `build` | Menyiapkan editor | indeterminate (<2 s) | 2% |
 
 ### 2.2 `captions`
-Free local operation. Triggered after trimming: transcribes ONLY the trimmed segment(s) (+ ~2 s padding).
+Free local operation implemented in `captions.rs` (`WhisperProgressParser`, 2 s synthetic heartbeat, `LiveStageEtaTracker`, tree-kill cancel without blocking editor, and `error_events` logging for `E_COMPONENT_MISSING` / `E_TRANSCRIBE_FAILED` / `E_TRANSCRIBE_OOM`). Triggered after trimming: transcribes ONLY the trimmed segment(s) (+ ~2 s padding).
 | Stage id | User-facing text (id) | Work unit | Initial weight |
 |----------|----------------------|-----------|----------------|
 | `extract_audio` | Menyiapkan audio clip… | audio-seconds | 10% |

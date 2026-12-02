@@ -412,13 +412,13 @@ interface Composition {
     status: 'none' | 'running' | 'ready' | 'stale';                     // 'stale' when timeline extends beyond transcribed coverage
     language: 'id' | 'en' | 'auto';
     words: Array<{ id: string; t0: number; t1: number; text: string; timingSource: 'dtw' | 'interpolated' | 'segment' }>; // OUTPUT-timeline ms, DERIVED from transcript + timeline + edits
-    edits: Array<{ wordId: string; text?: string; t0?: number; t1?: number; deleted?: boolean }>; // user overrides surviving re-trims
-    style: CaptionStyle;                                                // resolved from template + overrides
+    edits: Array<{ wordId: string; text?: string; t0?: number; t1?: number; deleted?: boolean; insertedAfter?: string }>; // user overrides (including split words) surviving re-trims
+    style: CaptionStyle;                                                // resolved from preset/template + overrides
   };
   overlays: Array<
     | { type: 'logo'; assetId: string; anchor: Anchor; marginPct: number; widthPct: number; opacity: number }
     | { type: 'text'; text: string; anchor: Anchor; marginPct: number; sizePct: number; color: string; startMs?: number; endMs?: number }>;
-  audio: { gainDb: number; normalize: { enabled: boolean; targetLufs: number } };
+  audio: { gainDb: number; normalize: { enabled: boolean; targetLufs: number } }; // normalize reserved (default enabled: false, targetLufs: -14.0 until M2)
   template: { id: string; hash: string } | null;
   export: { preset: 'standard' | 'small_file'; audioKbps: number };
   // 'standard' = quality-targeted (per-encoder rate-control in Rust render module; mapping table filled by S4).
@@ -448,8 +448,8 @@ interface SourceTranscript {
 - **Trim updates:**
   - **Shrinking trim:** keeps existing captions valid without re-transcribing (`captions.status = 'ready'`). Words falling outside new trim boundaries are excluded from `captions.words`.
   - **Extending trim:** if new segment boundaries fall within `transcript.coverage`, captions remain valid. If extending beyond `coverage`, `captions.status = 'stale'` and the UI offers "Perbarui caption" (MVP: re-transcribe the new clip; delta transcription is post-MVP).
-  - **Re-trim after user edits:** user edits are preserved in `captions.edits` and re-applied over the derived words.
-- **Canonical Hash:** `comp_hash` (SHA-256) covers the derived `captions.words` and `captions.edits`.
+  - **Re-trim after user edits:** user edits are preserved in `captions.edits` (including `insertedAfter` split words) and re-applied over the derived words via Rust `derive_caption_words_from_transcript`. `SourceTranscript` is stored in workspace SQLite `artifacts` (`kind = 'transcript'`, JSON under `projects/<id>/transcript.json` with SHA-256 verification).
+- **Canonical Hash:** `comp_hash` (SHA-256) covers the derived `captions.words`, `captions.edits`, and resolved `captions.style`. `save_composition` validates word monotonicity (`t0 <= t1`, `t0 >= 0`), max word/edit/text lengths, numeric style bounds, and bundled font allowlist.
 - **Word Timing, Converter Spec & Fallback Interpolation:**
   - **Converter Spec:** Word `t0`/`t1` are derived from `t_dtw * 10` ms (centiseconds converted to milliseconds), **never from `offsets.from`** (which snaps to coarse segment boundaries). Each word carries `timingSource: 'dtw' | 'interpolated' | 'segment'`.
   - `timingSource`: `'dtw'` (whisper DTW token alignment, requires ≥95% valid tokens from sidecar run), `'interpolated'` (fallback character-proportional interpolation inside segment), or `'segment'` (coarse segment-boundary timing).

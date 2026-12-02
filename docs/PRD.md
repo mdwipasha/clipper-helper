@@ -73,20 +73,20 @@ Campaign marketplace / discovery; submitting or tracking posts; live capture; so
 |----|-----|-------------|
 | FR-EDIT-1 | M | Trim with in/out handles, frame-level nudge, looped playback. **M1.5: implemented** — trim handles, ±frame/±1 s nudge, I/O keyboard shortcuts, looped playback. |
 | FR-EDIT-2 | M | Layouts: **fill** (draggable crop), **blur-fit**, **split** (two regions, e.g. gameplay + facecam). Live preview. **M1.5: fill mode implemented** — 9:16 draggable crop with pan/zoom and overview canvas; blur_fit/split deferred. |
-| FR-EDIT-3 | M | Captions from trimmed clip: trigger "Buat caption" (separate free local operation) or auto-prompt on opening Captions tab; edit text/timing, style from template with overrides, language switch. Animation modes: 'none', 'phrase' (line-level reveal), 'word_highlight', 'pop'. Per-word animations ('word_highlight' and 'pop') require words with timingSource 'dtw'; when words lack 'dtw', both render as 'phrase'. |
+| FR-EDIT-3 | M | Captions from trimmed clip: trigger "Buat caption" (separate free local operation) or auto-prompt on opening Captions tab; edit text/timing, style from template with overrides, language switch. Animation modes: 'none', 'phrase' (line-level reveal), 'word_highlight', 'pop'. Per-word animations ('word_highlight' and 'pop') require words with timingSource 'dtw'; when words lack 'dtw', both render as 'phrase'. **M1.6: implemented** — "Buat caption otomatis" in Captions tab with ETA range & non-blocking cancel, inline word/line editing + timing nudge/split/merge/delete/reset, one-time explicit-words editing hint, style presets (`Bersih`, `Tebal`, `Kotak`) using bundled OFL fonts (`Montserrat`, `Poppins`, `Inter`, `Anton`), `'none'`/`'phrase'`/`'word_highlight'` (with DTW→`'phrase'` fallback; `'pop'` waits for M2), CSS live overlay + 5 s `"Pratinjau akurat"` FFmpeg/ASS clip preview, and ASS burn-in. |
 | FR-EDIT-4 | M | Logo/watermark overlay (position, size, opacity) and fixed text overlay. |
 | FR-EDIT-5 | S | Cut out a middle section; remove silences. |
-| FR-EDIT-6 | S | Audio gain + loudness normalization. |
-| FR-EDIT-7 | M | Undo/redo, autosave, crash recovery. **M1.5: implemented** — command-pattern undo/redo (200-step stack), debounced autosave (1 s), on-blur/close save, crash recovery via last-saved composition, unsaved-changes guard. |
+| FR-EDIT-6 | S | Audio gain + loudness normalization. *(M1.7/M1.6: `audio.normalize` schema field reserved and disabled by default pending M2 two-pass `loudnorm`)* |
+| FR-EDIT-7 | M | Undo/redo, autosave, crash recovery. **M1.5/M1.6: implemented** — command-pattern undo/redo (200-step stack, covering trim/crop and caption edits/styles), debounced autosave (1 s), on-blur/close save, crash recovery via last-saved composition, unsaved-changes guard. |
 | FR-EDIT-8 | C | Face-aware auto reframe (local ONNX) — post-MVP. |
 
 ### Captions
 | ID | Pri | Requirement |
 |----|-----|-------------|
-| FR-CAP-1 | M | Captions use the current trim bounds: extracts audio ONLY for the trimmed segment(s) (+ ~2 s context padding each side), transcribes, and maps words back to the output timeline. |
-| FR-CAP-2 | M | Shrinking the trim keeps captions valid without re-transcribing (words outside the new trim bounds are hidden). |
-| FR-CAP-3 | M | Extending the trim beyond transcribed coverage marks captions stale and offers a re-run (MVP: re-transcribe the new clip; delta transcription is post-MVP). |
-| FR-CAP-4 | M | User text/timing edits survive re-trims (edits are keyed by stable word ID and re-applied over derived words). |
+| FR-CAP-1 | M | Captions use the current trim bounds: extracts audio ONLY for the trimmed segment(s) (+ ~2 s context padding each side), transcribes, and maps words back to the output timeline. **M1.6: implemented** in `captions.rs`. |
+| FR-CAP-2 | M | Shrinking the trim keeps captions valid without re-transcribing (words outside the new trim bounds are hidden). **M1.6: implemented** via authoritative Rust word derivation. |
+| FR-CAP-3 | M | Extending the trim beyond transcribed coverage marks captions stale and offers a re-run (MVP: re-transcribe the new clip; delta transcription is post-MVP). **M1.6: implemented** with inline `"Buat ulang"` banner. |
+| FR-CAP-4 | M | User text/timing edits survive re-trims (edits are keyed by stable word ID and re-applied over derived words). **M1.6: implemented** including `insertedAfter` split words. |
 
 > [!IMPORTANT]
 > **Caption-Editing UX is Critical:** Because automated speech recognition (ASR) accuracy on informal Indonesian gaming slang, code-switching, and loud vocal transients is unproven (pending S3c human ground truth), users will frequently need to adjust transcribed words. The inline subtitle editor UX (keyboard navigation, click-to-edit, timing drag) must be frictionless and instant.

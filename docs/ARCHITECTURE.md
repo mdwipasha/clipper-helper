@@ -130,6 +130,7 @@ Rules:
 - ETA includes model load / warm-up overhead (~0.5–1.0 s) + `clip_seconds × RTF prior`. Trim bounds are snapshotted when the job starts.
 - Cancelling `captions` never blocks editing: partial results are discarded, and `captions.status` returns to `'none'`.
 - Shrinking the trim keeps existing captions valid (words outside the new trim bounds are hidden). Extending beyond transcribed coverage marks `captions.status = 'stale'` and prompts re-run (MVP: re-transcribe the new clip; delta transcription is post-MVP). User text/timing edits survive re-trims.
+- **M1.6 implementation (`captions.rs` + `jobs::begin_captions`):** Runs `extract_audio` -> `transcribe` -> `map` sequentially, checks cached `SourceTranscript` (`kind = 'transcript'`) by `sha256(segment audio, model, language, flags)` before spawning `whisper-cli`, enforces S3 flags (`-l <lang> -dtw <canonical> -nfa -sow -sns -ojf --print-progress` with `threads = min(6, physical_cores)` and VAD OFF), checks `>= 95%` tokens have `t_dtw >= 0`, applies the `app_config` hallucination blocklist + `>= 4` consecutive identical-word loop collapse, persists source-time `SourceTranscript`, derives output-timeline `captions.words`, and logs per-model RTF to `stage_stats`.
 
 ### 5.3 Export (credit-gated)
 
@@ -182,13 +183,12 @@ Details in SECURITY §5 and DATA_MODEL §5. The credit is consumed (or the entit
   - `fill` **(implemented M1.7)**: normalized crop rect `{x, y, w, h}` → even-rounded pixel `crop=w:h:x:y` + `scale=1080:1920:flags=lanczos` + `setsar=1` + `fps=30` + `format=yuv420p` (cross-checked by shared TS/Rust crop parity tests). Supports timeline trimming (`trim`/`atrim` + `setpts`/`asetpts` + safe input `-ss` pre-seek), multi-segment `concat`, `volume=<gain>dB`, stereo upmix (`-ac 2`), and silent `anullsrc` fallback for no-audio sources.
   - `blur_fit`: blurred scaled background (using LGPL filter `gblur=sigma=30:steps=2` or `avgblur`; `boxblur` is GPL-only and strictly absent in LGPL builds) + centered contained foreground.
   - `split`: two crops stacked by ratio.
-  - Captions **(M1.6)**: generate ASS (animations: `'none'`, `'phrase'` line-level reveal, `'word_highlight'` karaoke tags, or `'pop'`). Per-word animations (`'word_highlight'` and `'pop'`) both require words with `timingSource == 'dtw'`; when words lack `timingSource 'dtw'`, both render as `'phrase'`. Burn with `ass`/`subtitles` filter, fonts from the bundled OFL set only (Montserrat, Poppins, Inter, Anton). Emojis are **stripped in MVP** because bundled typography fonts lack color emoji tables (COLR/CPAL/SVG) and fontconfig-free sidecars render empty glyphs or missing boxes (`[]`).
-  - Windows filter-path escaping contract:
-    ```python
-    def escape_filter_path(p: str) -> str:
-        return p.replace("\\", "/").replace(":", r"\:")
+  - Captions **(M1.6 — implemented in `render.rs`)**: generate ASS (`cache/tmp/<job_id>/captions.ass`) supporting `'none'`, `'phrase'` (line-level `\fad` reveal), and `'word_highlight'` (karaoke `\k` word tags). Per-word animations (`'word_highlight'` and `'pop'`) both require words with `timingSource == 'dtw'`; when words lack `timingSource 'dtw'`, both fall back to `'phrase'`. Burn with `ass=filename='...':fontsdir='...'` (no fontconfig) using bundled OFL fonts only (`Montserrat`, `Poppins`, `Inter`, `Anton` under `resources/fonts/`); missing font fails loudly with `E_RENDER_FAILED`. Text escapes braces/backslashes/newlines, and emojis are **stripped in MVP** because bundled typography fonts lack color emoji tables (COLR/CPAL/SVG) and fontconfig-free sidecars render missing-glyph boxes (`[]`).
+  - Windows filter-path escaping contract (`render::escape_filter_path`):
+    ```rust
+    // Forward slashes + escaped colons, single quotes, and filtergraph brackets
+    // Example: ass=filename='F\:/path/to/captions.ass':fontsdir='F\:/path/to/fonts'
     ```
-    Paths passed as `ass=filename='F\:/path/to/caption.ass':fontsdir='F\:/path/to/fonts'`.
   - Overlays **(M2)**: logo via `overlay`, text via ASS or `drawtext` with bundled fonts.
   - **Two-pass audio loudness normalization pipeline (deferred while `audio.normalize.enabled = false` in M1.7):**
     - Assumed by PROGRESS_AND_ETA stage `analyze_audio` (audio-only analysis pass) + render stage:
@@ -212,7 +212,7 @@ Details in SECURITY §5 and DATA_MODEL §5. The credit is consumed (or the entit
   - **HW vs SW decode:** Default to **software decode** for maximum export speed on mid-spec CPUs (Class B/A, 6+ logical cores). D3D11VA hardware decode cuts CPU load by >50% (from 27% to 12%), but adds ~7–10 s wall time due to GPU-to-CPU surface copies for CPU-based `libass` subtitle burn-in. D3D11VA is retained as an optional low-CPU / battery-saver setting.
   - **Disk space guard:** Before rendering, Rust checks `required_bytes = 1.5 × estimated_output_bytes + 500 MB headroom`. If free disk space is insufficient, raises `E_DISK_LOW` without invoking FFmpeg.
   - **Temp file handling, atomic finalize & cleanup:** Output renders into `cache/tmp/<job_id>/out.mp4` with `-f mp4`, then `finalize_output_atomic` renames (or copies to a sibling `.mp4.tmp` in `%USERPROFILE%\Videos\ClipperHelper\` then atomically renames) using a sanitized, collision-safe filename (`<title> YYYYMMDD_HHMMSS[_N].mp4`). On cancel, crash, or error, `ExportPipelineGuard` / Windows Job Object (`kill-on-close`) terminates FFmpeg and removes partial temp directories (`reconcile_startup` sweeps leftovers and marks crashed jobs `interrupted`).
-- **Preview parity:** UI preview applies the same crop/scale math from `apps/desktop/src/editor/cropMath.ts` and renders ASS (in M1.6+) with the same libass-based renderer. **Golden tests** in `render.rs` and `cropMath.ts` compare shared normalized-rect → pixel crop cases (`>= 5` cases) and composition → FFmpeg-args snapshots.
+- **Preview parity (M1.6 approach):** Crop/scale parity uses shared `cropMath.ts` (`cropRectToCssTransform`) and Rust `render.rs` golden tests (`>= 5` cases) + composition -> FFmpeg-args snapshots. For captions, instead of bundling a ~2 MB WASM `libass` build in MVP, the 9:16 editor renders a zero-dependency live CSS overlay (`EditorView` + bundled `@font-face` fonts using the same `groupCaptionWordsIntoCues`, `effectiveCaptionAnimation`, uppercase, and safe-zone clamping rules) **plus** an on-demand **"Pratinjau akurat"** button (`preview_captions_clip`) that renders a 5 s segment around the playhead through the real `render.rs` + FFmpeg/libass pipeline for byte-exact inspection.
 - **Editor v1 CSS transform parity:** `cropRectToCssTransform` in `apps/desktop/src/editor/cropMath.ts` maps a normalized `Rect` (`{x, y, w, h}` in 0..1 of the source frame) to CSS `width%/height%/translate%` that positions the same pixel sub-region as `crop=iw*w:ih*h:iw*x:ih*y,scale=1080:1920` in FFmpeg.
 - **HTTP Range seeking:** Tauri 2.12.7 asset protocol supports `206 Partial Content` natively (verified in `protocol/asset.rs`), enabling frame-accurate scrubbing in the editor without custom range handling.
 - **Post-render verification checklist (`export_pipeline::verify_output` + `verify_export.py`):**
