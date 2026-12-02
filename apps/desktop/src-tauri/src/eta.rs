@@ -227,6 +227,28 @@ impl LiveEtaConfig {
             is_download_stage: false,
         }
     }
+
+    pub fn for_render(
+        store: Option<&LocalStore>,
+        device_profile: &str,
+        encoder_variant: &str,
+        total_units: f64,
+    ) -> Self {
+        let calibrated = store.and_then(|st| {
+            st.get_median_rate(device_profile, "render", encoder_variant, 10)
+                .ok()
+                .flatten()
+                .filter(|r| *r > 0.0)
+                .map(|units_per_ms| units_per_ms * 1000.0)
+        });
+        Self {
+            stage: "render".to_string(),
+            total_units: total_units.max(0.1),
+            prior_rate_units_per_sec: calibrated.unwrap_or(2.00),
+            has_calibrated_prior: calibrated.is_some(),
+            is_download_stage: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

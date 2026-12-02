@@ -250,6 +250,10 @@
       "title": "Invalid composition",
       "body": "The composition edit payload failed validation or clip duration limits."
     },
+    "E_TICKET_INVALID": {
+      "title": "Invalid export ticket",
+      "body": "Export ticket verification failed or composition changed after ticket issuance. Please retry export."
+    },
     "E_UNKNOWN": {
       "title": "An error occurred",
       "body": "An unexpected error occurred. Try again or open Diagnostics to copy a report."

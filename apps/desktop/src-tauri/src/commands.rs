@@ -2225,6 +2225,7 @@ fn spawn_export_pipeline_task(
             hw_profile,
             device_profile,
             output_dir,
+            free_space_override: None,
             cancel_token,
             event_sink: sink,
             extra_sidecar_env: Vec::new(),

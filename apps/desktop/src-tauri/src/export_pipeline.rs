@@ -19,7 +19,7 @@ use crate::encoder::{
     classify_encoder_stderr, is_early_or_init_encoder_failure, ordered_encoder_candidates,
     persist_working_encoder, record_runtime_encoder_fallback, EncoderProbeFailure, VideoEncoder,
 };
-// ETA types reserved for future per-stage ETA tracking (M1.8+).
+use crate::eta::{EtaConfidence, LiveEtaConfig, LiveStageEtaTracker, StallStatus};
 use crate::hardware::HardwareProfile;
 use crate::jobs::{
     cleanup_job_temp_dir, compute_export_overall_percent, export_stage_index_and_count,
@@ -197,6 +197,26 @@ fn collision_safe_path(dir: &Path, base_name: &str, extension: &str) -> PathBuf 
     dir.join(format!("{}_{}.{}", base_name, ts, extension))
 }
 
+/// Atomically moves `src_temp` to `final_path`.
+/// Uses `rename` when on the same volume; falls back to copying into a sibling `.tmp`
+/// file in `final_path`'s parent directory followed by atomic `rename` and removing `src_temp`.
+fn finalize_output_atomic(src_temp: &Path, final_path: &Path) -> std::io::Result<()> {
+    if std::fs::rename(src_temp, final_path).is_ok() {
+        return Ok(());
+    }
+    let tmp_in_dest = final_path.with_extension("mp4.tmp");
+    if let Err(e) = std::fs::copy(src_temp, &tmp_in_dest) {
+        let _ = std::fs::remove_file(&tmp_in_dest);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp_in_dest, final_path) {
+        let _ = std::fs::remove_file(&tmp_in_dest);
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(src_temp);
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Export pipeline params & outcome
 // ---------------------------------------------------------------------------
@@ -212,6 +232,7 @@ pub struct ExportRunParams {
     pub hw_profile: HardwareProfile,
     pub device_profile: String,
     pub output_dir: PathBuf,
+    pub free_space_override: Option<u64>,
     pub cancel_token: CancellationToken,
     pub event_sink: Arc<dyn Fn(JobEventPayload) + Send + Sync>,
     pub extra_sidecar_env: Vec<(String, String)>,
@@ -424,9 +445,10 @@ async fn verify_output(
     expected_duration_ms: u64,
     expect_audio: bool,
     ws_root: &Path,
+    extra_sidecar_env: &[(String, String)],
     cancel_token: &CancellationToken,
 ) -> Result<(), String> {
-    let spec = create_component_spec(
+    let mut spec = create_component_spec(
         "ffmpeg",
         ffprobe_path,
         [
@@ -441,6 +463,9 @@ async fn verify_output(
         ws_root,
     )
     .map_err(|e| format!("Failed to create ffprobe spec: {}", e))?;
+    for (k, v) in extra_sidecar_env {
+        spec = spec.env(k.clone(), v.clone());
+    }
 
     let supervisor = SidecarSupervisor::new();
     let result = supervisor
@@ -473,7 +498,7 @@ async fn verify_output(
         return Err(format!("Unexpected format: {}", format_name));
     }
 
-    // Duration check (±1 frame of expected)
+    // Duration check (±1 frame of expected, plus container/AAC priming tolerance)
     let duration_str = format
         .get("duration")
         .and_then(|v| v.as_str())
@@ -481,15 +506,13 @@ async fn verify_output(
     let duration_s: f64 = duration_str.parse().unwrap_or(0.0);
     let expected_s = expected_duration_ms as f64 / 1000.0;
     let one_frame_s = 1.0 / DEFAULT_FPS as f64;
-    if (duration_s - expected_s).abs() > one_frame_s + 0.1 {
-        // Allow small tolerance beyond one frame for container overhead
-        tracing::warn!(
+    if (duration_s - expected_s).abs() > one_frame_s + 0.5 {
+        return Err(format!(
             "Duration mismatch: expected {:.3}s, got {:.3}s (tolerance {:.3}s)",
             expected_s,
             duration_s,
-            one_frame_s + 0.1
-        );
-        // Don't fail hard for small deviations — log and continue
+            one_frame_s + 0.5
+        ));
     }
 
     let streams = probe
@@ -652,17 +675,37 @@ async fn run_render_with_fallback(
             spec = spec.env(k.clone(), v.clone());
         }
 
-        // Set up progress parser
+        // Set up progress parser + live ETA/stall tracker
         let progress_parser = Arc::new(Mutex::new(FfmpegPipeProgressParser::new(Some(
             expected_duration_s,
         ))));
+        let eta_tracker = Arc::new(Mutex::new(LiveStageEtaTracker::new(
+            LiveEtaConfig::for_render(
+                Some(store),
+                device_profile,
+                encoder.as_ffmpeg_name(),
+                expected_duration_s,
+            ),
+            now_epoch_ms() as u64,
+        )));
+        let last_encoded_secs = Arc::new(Mutex::new(0.0_f64));
+        let prev_stall = Arc::new(Mutex::new(StallStatus::Normal));
         let stderr_buf = Arc::new(Mutex::new(String::new()));
 
         let tracker_clone = tracker.clone();
         let job_id_clone = job_id.to_string();
         let project_id_clone = project_id.to_string();
         let parser_clone = progress_parser.clone();
+        let eta_out = eta_tracker.clone();
+        let last_secs_out = last_encoded_secs.clone();
         let encoder_name = encoder.as_ffmpeg_name().to_string();
+
+        let tracker_tick = tracker.clone();
+        let eta_tick = eta_tracker.clone();
+        let prev_stall_tick = prev_stall.clone();
+        let job_id_tick = job_id.to_string();
+        let project_id_tick = project_id.to_string();
+        let encoder_name_tick = encoder_name.clone();
 
         let render_start = Instant::now();
 
@@ -676,7 +719,21 @@ async fn run_render_with_fallback(
                     // stdout: parse `-progress pipe:1` key=value blocks
                     if let Ok(mut parser) = parser_clone.lock() {
                         if let Some(block) = parser.push_line(&line) {
-                            let fraction = block.percent.unwrap_or(0.0) / 100.0;
+                            if let Some(t_s) = block.time_s {
+                                if let Ok(mut ls) = last_secs_out.lock() {
+                                    if t_s > *ls {
+                                        *ls = t_s;
+                                    }
+                                }
+                            }
+                            let snap = eta_out
+                                .lock()
+                                .ok()
+                                .map(|mut tr| tr.update(now_epoch_ms() as u64, block.time_s));
+                            let fraction = snap
+                                .as_ref()
+                                .map(|s| s.fraction)
+                                .unwrap_or_else(|| block.percent.unwrap_or(0.0) / 100.0);
                             let overall_pct =
                                 compute_export_overall_percent(ExportStageId::Render, fraction);
 
@@ -694,16 +751,26 @@ async fn run_render_with_fallback(
                                 overall: JobEventOverall {
                                     percent: overall_pct,
                                 },
-                                rate: block.speed_ratio.map(|v| JobEventRate {
-                                    value: v,
-                                    unit: "x_realtime".to_string(),
-                                    smoothed: false,
-                                }),
-                                eta: block.eta_s.map(|s| JobEventEta {
-                                    seconds: s,
-                                    low_seconds: s * 0.8,
-                                    high_seconds: s * 1.5,
-                                    confidence: "medium".to_string(),
+                                rate: snap
+                                    .as_ref()
+                                    .and_then(|s| s.smoothed_rate_units_per_sec)
+                                    .or(block.speed_ratio)
+                                    .map(|v| JobEventRate {
+                                        value: v,
+                                        unit: "x_realtime".to_string(),
+                                        smoothed: true,
+                                    }),
+                                eta: snap.as_ref().and_then(|s| s.eta.as_ref()).map(|e| {
+                                    JobEventEta {
+                                        seconds: e.seconds,
+                                        low_seconds: e.low_seconds,
+                                        high_seconds: e.high_seconds,
+                                        confidence: match e.confidence {
+                                            EtaConfidence::Low => "low".to_string(),
+                                            EtaConfidence::Medium => "medium".to_string(),
+                                            EtaConfidence::High => "high".to_string(),
+                                        },
+                                    }
                                 }),
                                 detail: {
                                     let mut d = HashMap::new();
@@ -713,6 +780,17 @@ async fn run_render_with_fallback(
                                     }
                                     if let Some(size) = block.size_bytes {
                                         d.insert("sizeBytes".to_string(), size.to_string());
+                                    }
+                                    if let Some(ref s) = snap {
+                                        d.insert(
+                                            "stallStatus".to_string(),
+                                            match s.stall_status {
+                                                StallStatus::Normal => "normal",
+                                                StallStatus::SlowWarning => "slow_warning",
+                                                StallStatus::StalledRetry => "stalled_retry",
+                                            }
+                                            .to_string(),
+                                        );
                                     }
                                     Some(d)
                                 },
@@ -734,147 +812,170 @@ async fn run_render_with_fallback(
                         }
                     }
                 },
-                || {
-                    // tick: heartbeat (handled by tracker coalescing)
+                move || {
+                    if let Ok(mut tr) = eta_tick.lock() {
+                        let snap = tr.update(now_epoch_ms() as u64, None);
+                        let stall_changed = prev_stall_tick
+                            .lock()
+                            .map(|mut prev| {
+                                let changed = *prev != snap.stall_status;
+                                *prev = snap.stall_status;
+                                changed
+                            })
+                            .unwrap_or(false);
+                        if stall_changed {
+                            if let Ok(mut guard) = tracker_tick.lock() {
+                                let pct = guard.last_overall_percent();
+                                let mut d = HashMap::new();
+                                d.insert("encoder".to_string(), encoder_name_tick.clone());
+                                d.insert(
+                                    "stallStatus".to_string(),
+                                    match snap.stall_status {
+                                        StallStatus::Normal => "normal",
+                                        StallStatus::SlowWarning => "slow_warning",
+                                        StallStatus::StalledRetry => "stalled_retry",
+                                    }
+                                    .to_string(),
+                                );
+                                guard.emit(
+                                    JobEventPayload {
+                                        job_id: job_id_tick.clone(),
+                                        project_id: project_id_tick.clone(),
+                                        kind: JOB_KIND_EXPORT.to_string(),
+                                        state: "running".to_string(),
+                                        stage: export_stage_meta(ExportStageId::Render),
+                                        stage_progress: JobEventStageProgress {
+                                            done: snap.done_units,
+                                            total: Some(expected_duration_s),
+                                            unit: "media_seconds".to_string(),
+                                        },
+                                        overall: JobEventOverall { percent: pct },
+                                        rate: None,
+                                        eta: None,
+                                        detail: Some(d),
+                                        error: None,
+                                        ts: now_epoch_ms(),
+                                    },
+                                    true,
+                                );
+                            }
+                        }
+                    }
                 },
                 Some(cancel_token),
             )
             .await;
 
         let render_wall_ms = render_start.elapsed().as_millis() as u64;
-        let encoded_media_secs = progress_parser.lock().ok().and(None::<f64>).unwrap_or(0.0);
+        let encoded_media_secs = last_encoded_secs.lock().map(|g| *g).unwrap_or(0.0);
 
-        match result {
-            Ok(sidecar_result) => {
-                if sidecar_result.exit_code == 0 {
-                    // Success! Persist working encoder
-                    persist_working_encoder(store, hw_profile, *encoder);
+        let (exit_code_opt, fallback_detail_str) = match result {
+            Ok(sidecar_result) if sidecar_result.exit_code == 0 => {
+                // Success! Persist working encoder
+                persist_working_encoder(store, hw_profile, *encoder);
 
-                    // Record stage stats
-                    let _ = store.insert_stage_stat(
-                        device_profile,
-                        "render",
-                        encoder.as_ffmpeg_name(),
-                        expected_duration_s,
-                        render_wall_ms as i64,
-                    );
+                // Record stage stats
+                let _ = store.insert_stage_stat(
+                    device_profile,
+                    "render",
+                    encoder.as_ffmpeg_name(),
+                    expected_duration_s,
+                    render_wall_ms as i64,
+                );
 
-                    let x_realtime = if render_wall_ms > 0 {
-                        (expected_duration_s * 1000.0) / render_wall_ms as f64
-                    } else {
-                        0.0
-                    };
-
-                    return Ok((
-                        *encoder,
-                        render_plan.preset.clone(),
-                        x_realtime,
-                        fallback_messages,
-                    ));
-                }
-
-                // Non-zero exit: classify failure
-                let stderr_text = stderr_buf
-                    .lock()
-                    .ok()
-                    .map(|s| s.clone())
-                    .unwrap_or_default();
-                let failure =
-                    classify_encoder_stderr(*encoder, Some(sidecar_result.exit_code), &stderr_text);
-
-                if is_early_or_init_encoder_failure(&failure, encoded_media_secs) {
-                    // Try next encoder
-                    let next_encoder = candidates.get(idx + 1).copied();
-                    if let Some(msg) = record_runtime_encoder_fallback(
-                        store,
-                        *encoder,
-                        next_encoder,
-                        &failure,
-                        Some(job_id),
-                        &app_version,
-                    ) {
-                        fallback_messages.push(msg);
-
-                        // Emit notice event
-                        if let Ok(mut guard) = tracker.lock() {
-                            let pct = guard.last_overall_percent();
-                            let mut detail = HashMap::new();
-                            detail.insert(
-                                "fallbackNotice".to_string(),
-                                fallback_messages.last().cloned().unwrap_or_default(),
-                            );
-                            guard.emit(
-                                JobEventPayload {
-                                    job_id: job_id.to_string(),
-                                    project_id: project_id.to_string(),
-                                    kind: JOB_KIND_EXPORT.to_string(),
-                                    state: "running".to_string(),
-                                    stage: export_stage_meta(ExportStageId::Render),
-                                    stage_progress: JobEventStageProgress {
-                                        done: 0.0,
-                                        total: Some(expected_duration_s),
-                                        unit: "media_seconds".to_string(),
-                                    },
-                                    overall: JobEventOverall { percent: pct },
-                                    rate: None,
-                                    eta: None,
-                                    detail: Some(detail),
-                                    error: None,
-                                    ts: now_epoch_ms(),
-                                },
-                                true,
-                            );
-                        }
-                    }
-                    all_attempts.push(failure);
-                    // Clean up temp output for retry
-                    let _ = std::fs::remove_file(temp_output_path);
-                    continue;
+                let x_realtime = if render_wall_ms > 0 {
+                    (expected_duration_s * 1000.0) / render_wall_ms as f64
                 } else {
-                    // Late failure — don't try other encoders
-                    all_attempts.push(failure);
-                    let detail = security::redact_sensitive_text(&stderr_text);
-                    return Err(ExportPipelineError::Failed {
-                        code: "E_RENDER_FAILED".to_string(),
-                        detail,
-                    });
-                }
+                    0.0
+                };
+
+                return Ok((
+                    *encoder,
+                    render_plan.preset.clone(),
+                    x_realtime,
+                    fallback_messages,
+                ));
             }
+            Ok(sidecar_result) => (Some(sidecar_result.exit_code), String::new()),
             Err(crate::sidecars::SidecarError::Cancelled) => {
                 return Err(ExportPipelineError::Cancelled);
             }
-            Err(e) => {
-                let stderr_text = stderr_buf
-                    .lock()
-                    .ok()
-                    .map(|s| s.clone())
-                    .unwrap_or_default();
-                let failure = classify_encoder_stderr(*encoder, None, &stderr_text);
+            Err(crate::sidecars::SidecarError::ExecutionFailed {
+                exit_code,
+                stderr_tail,
+            }) => (exit_code, stderr_tail),
+            Err(e) => (None, e.to_string()),
+        };
 
-                if is_early_or_init_encoder_failure(&failure, 0.0) {
-                    let next_encoder = candidates.get(idx + 1).copied();
-                    if let Some(msg) = record_runtime_encoder_fallback(
-                        store,
-                        *encoder,
-                        next_encoder,
-                        &failure,
-                        Some(job_id),
-                        &app_version,
-                    ) {
-                        fallback_messages.push(msg);
-                    }
-                    all_attempts.push(failure);
-                    let _ = std::fs::remove_file(temp_output_path);
-                    continue;
+        let buffered_stderr = stderr_buf
+            .lock()
+            .ok()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        let stderr_text = if buffered_stderr.is_empty() {
+            fallback_detail_str
+        } else {
+            buffered_stderr
+        };
+        let failure = classify_encoder_stderr(*encoder, exit_code_opt, &stderr_text);
+
+        if is_early_or_init_encoder_failure(&failure, encoded_media_secs) {
+            // Try next encoder
+            let next_encoder = candidates.get(idx + 1).copied();
+            if let Some(msg) = record_runtime_encoder_fallback(
+                store,
+                *encoder,
+                next_encoder,
+                &failure,
+                Some(job_id),
+                &app_version,
+            ) {
+                fallback_messages.push(msg);
+
+                // Emit notice event
+                if let Ok(mut guard) = tracker.lock() {
+                    let pct = guard.last_overall_percent();
+                    let mut detail = HashMap::new();
+                    detail.insert(
+                        "fallbackNotice".to_string(),
+                        fallback_messages.last().cloned().unwrap_or_default(),
+                    );
+                    guard.emit(
+                        JobEventPayload {
+                            job_id: job_id.to_string(),
+                            project_id: project_id.to_string(),
+                            kind: JOB_KIND_EXPORT.to_string(),
+                            state: "running".to_string(),
+                            stage: export_stage_meta(ExportStageId::Render),
+                            stage_progress: JobEventStageProgress {
+                                done: 0.0,
+                                total: Some(expected_duration_s),
+                                unit: "media_seconds".to_string(),
+                            },
+                            overall: JobEventOverall { percent: pct },
+                            rate: None,
+                            eta: None,
+                            detail: Some(detail),
+                            error: None,
+                            ts: now_epoch_ms(),
+                        },
+                        true,
+                    );
                 }
-
-                let detail = security::redact_sensitive_text(&e.to_string());
-                return Err(ExportPipelineError::Failed {
-                    code: "E_RENDER_FAILED".to_string(),
-                    detail,
-                });
             }
+            all_attempts.push(failure);
+            // Clean up temp output for retry
+            let _ = std::fs::remove_file(temp_output_path);
+            continue;
         }
+
+        // Late failure — don't try other encoders
+        all_attempts.push(failure);
+        let detail = security::redact_sensitive_text(&stderr_text);
+        return Err(ExportPipelineError::Failed {
+            code: "E_RENDER_FAILED".to_string(),
+            detail,
+        });
     }
 
     // All encoders exhausted
@@ -926,6 +1027,7 @@ pub async fn execute_export_job(
         hw_profile,
         device_profile,
         output_dir,
+        free_space_override,
         cancel_token,
         event_sink,
         extra_sidecar_env,
@@ -1006,13 +1108,13 @@ pub async fn execute_export_job(
             &job_id,
             &project_id,
             ExportStageId::Render,
-            "E_RENDER_FAILED",
-            "err.E_RENDER_FAILED.body",
+            "E_TICKET_INVALID",
+            "err.E_TICKET_INVALID.body",
             detail.clone(),
             true,
         );
         return Err(ExportPipelineError::Failed {
-            code: "E_RENDER_FAILED".to_string(),
+            code: "E_TICKET_INVALID".to_string(),
             detail,
         });
     }
@@ -1105,9 +1207,39 @@ pub async fn execute_export_job(
     );
     let required_space = (estimated_size as f64 * 1.5) as u64 + 500 * 1024 * 1024;
 
-    if let Err(e) = security::check_free_space_at(&ws_root, required_space) {
-        let detail = security::redact_sensitive_text(&e.to_string());
-        let code = e.error_code();
+    let space_check = match free_space_override {
+        Some(avail) => {
+            if avail < required_space {
+                Err((
+                    "E_DISK_LOW",
+                    format!(
+                        "Insufficient free disk space: {} available, {} required",
+                        avail, required_space
+                    ),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        None => security::check_free_space_at(&ws_root, required_space).map_err(|e| {
+            (
+                e.error_code(),
+                security::redact_sensitive_text(&e.to_string()),
+            )
+        }),
+    };
+
+    if let Err((code, detail)) = space_check {
+        let _ = store.record_error_event(NewErrorEvent {
+            code: code.to_string(),
+            stage: "render".to_string(),
+            job_id: Some(job_id.clone()),
+            message_key: format!("err.{}.body", code),
+            detail: detail.clone(),
+            stderr_tail: String::new(),
+            app_version: app_version.clone(),
+            component_versions_json: "{}".to_string(),
+        });
         emit_export_failed(
             &tracker,
             &job_id,
@@ -1316,6 +1448,7 @@ pub async fn execute_export_job(
         total_duration_ms,
         true, // Always expect audio (source audio or generated silent track)
         &ws_root,
+        &extra_sidecar_env,
         &cancel_token,
     )
     .await
@@ -1425,14 +1558,9 @@ pub async fn execute_export_job(
         .map(|m| m.len())
         .unwrap_or(0);
 
-    // Atomic move: try rename first (same volume), fallback to copy+delete
-    let move_result = std::fs::rename(&temp_output_path, &final_path).or_else(|_| {
-        // Cross-volume: copy then delete temp
-        std::fs::copy(&temp_output_path, &final_path).and_then(|_| {
-            std::fs::remove_file(&temp_output_path)?;
-            Ok(())
-        })
-    });
+    // Atomic move: try rename first (same volume); cross-volume falls back to copy to temp in
+    // output_dir -> atomic rename (leaving zero partial final files on failure).
+    let move_result = finalize_output_atomic(&temp_output_path, &final_path);
 
     if let Err(e) = move_result {
         let detail = format!("Failed to move output to destination: {}", e);
@@ -1648,5 +1776,696 @@ mod tests {
             compute_export_overall_percent(ExportStageId::Finalize, 1.0),
             100.0
         );
+    }
+
+    // ── Extended sanitizer + atomic finalize tests (Part 5) ─────────────
+
+    #[test]
+    fn test_sanitize_reserved_names_with_extensions() {
+        for reserved in &["CON.mp4", "nul.txt", "Com2.mov", "lpt9.mkv"] {
+            let name = sanitize_export_filename(reserved, "20261202_100000");
+            assert!(
+                name.starts_with('_'),
+                "Reserved name with extension {} not prefixed: {}",
+                reserved,
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn test_sanitize_long_unicode_multibyte_safe() {
+        let long_unicode = "🎬Klip_".repeat(60);
+        let name = sanitize_export_filename(&long_unicode, "20261202_100000");
+        assert!(name.chars().count() <= MAX_FILENAME_LENGTH);
+        assert!(std::str::from_utf8(name.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn test_atomic_output_move_leaves_no_tmp() {
+        let src_dir = tempfile::TempDir::new().unwrap();
+        let dest_dir = tempfile::TempDir::new().unwrap();
+        let src_file = src_dir.path().join("out.mp4");
+        let dest_file = dest_dir.path().join("Clip Export.mp4");
+        std::fs::write(&src_file, b"FINAL_MP4_BYTES").unwrap();
+
+        finalize_output_atomic(&src_file, &dest_file).unwrap();
+        assert!(!src_file.exists());
+        assert_eq!(std::fs::read(&dest_file).unwrap(), b"FINAL_MP4_BYTES");
+        let leftover_tmp: Vec<_> = std::fs::read_dir(dest_dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("tmp"))
+            .collect();
+        assert!(leftover_tmp.is_empty());
+    }
+
+    // ── Verification & Export state machine helpers ─────────────────────
+
+    struct MismatchTicketProvider;
+    impl TicketProvider for MismatchTicketProvider {
+        fn request_ticket(&self, _comp_hash: &str) -> Result<ExportTicket, String> {
+            Ok(ExportTicket {
+                ticket_id: "bad-ticket".to_string(),
+                comp_hash: "00000000_tampered_hash".to_string(),
+                is_dev: true,
+            })
+        }
+    }
+
+    fn test_hw_profile_with_amd_gpu() -> HardwareProfile {
+        let gpus = vec![crate::hardware::GpuAdapterInfo {
+            name: "AMD Radeon RX 6600".to_string(),
+            vendor: Some("AMD".to_string()),
+            driver_version: Some("31.0.14000.1".to_string()),
+        }];
+        HardwareProfile {
+            cpu_model: "Test Ryzen".to_string(),
+            physical_cores: 4,
+            logical_cores: 8,
+            ram_bytes: Some((16u64 * 1024 * 1024 * 1024) as f64),
+            windows_product: "Windows 11 Pro".to_string(),
+            windows_display_version: Some("24H2".to_string()),
+            windows_build: "22631.1".to_string(),
+            is_windows_n_kn: false,
+            webview2_version: Some("130.0.0.0".to_string()),
+            system_locale: "id-ID".to_string(),
+            timezone: "UTC+07:00".to_string(),
+            ac_power: Some(true),
+            power_plan: "Balanced".to_string(),
+            fingerprint: crate::hardware::compute_hardware_fingerprint(&gpus, "22631.1"),
+            gpus,
+        }
+    }
+
+    fn setup_export_fixture() -> (
+        tempfile::TempDir,
+        PathBuf,
+        LocalStore,
+        ProjectRecord,
+        CompositionV1,
+        String,
+        JobCoordinator,
+        JobRecord,
+        CancellationToken,
+    ) {
+        use crate::composition::{
+            canonicalize_and_hash, default_caption_style, AudioNormalizeConfig, CompositionAudio,
+            CompositionCanvas, CompositionCaptions, CompositionExportConfig, CompositionLayout,
+            CompositionSource, TimelineSegment,
+        };
+        use crate::download::tests::setup_fake_components;
+        use crate::jobs::{compute_export_idempotency_key, StartJobDisposition};
+        use crate::probe::{PreviewMode, ProbeInfo};
+        use crate::store::ProjectRepo;
+        use crate::url_intake;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let _ = setup_fake_components(&ws, &store);
+
+        let parsed =
+            url_intake::parse_youtube_url("https://www.youtube.com/watch?v=aqz-KE-bpKQ").unwrap();
+        let info = ProbeInfo {
+            id: "aqz-KE-bpKQ".to_string(),
+            title: "Podcast: Clip <1>".to_string(),
+            channel: "Channel".to_string(),
+            duration_seconds: 120,
+            live_status: Some("not_live".to_string()),
+            availability: Some("public".to_string()),
+            playable_in_embed: true,
+            was_live: false,
+            is_live: false,
+            estimated_bytes_per_second: Some(1_000_000.0),
+            has_avc1_1080p: true,
+            preview_mode: PreviewMode::Embed,
+        };
+        let repo = ProjectRepo::new(&store);
+        let proj = repo.create_from_probe(&parsed, &info).unwrap();
+        let proj = repo.update_range(&proj.id, 10_000, 25_000).unwrap();
+
+        let source_rel = "cache/youtube/aqz-KE-bpKQ/src.mp4".to_string();
+        let source_abs = ws.join(&source_rel);
+        std::fs::create_dir_all(source_abs.parent().unwrap()).unwrap();
+        std::fs::write(&source_abs, b"FAKE_SOURCE_MEDIA").unwrap();
+
+        let comp = CompositionV1 {
+            schema_version: 1,
+            id: proj.id.clone(),
+            canvas: CompositionCanvas {
+                width: 1080,
+                height: 1920,
+                fps: 60,
+            },
+            sources: vec![CompositionSource {
+                id: "src-1".to_string(),
+                provider: "youtube".to_string(),
+                video_id: "aqz-KE-bpKQ".to_string(),
+                path: source_rel,
+                preview_path: None,
+                absolute_start_ms: 5_000,
+                duration_ms: 25_000,
+                width: 1920,
+                height: 1080,
+                fps: 60.0,
+            }],
+            timeline: vec![TimelineSegment {
+                id: "seg-1".to_string(),
+                source_id: "src-1".to_string(),
+                in_ms: 5_000,
+                out_ms: 20_000,
+            }],
+            layout: CompositionLayout::Fill {
+                crop: crate::composition::compute_centered_portrait_crop(1920, 1080),
+            },
+            captions: CompositionCaptions {
+                enabled: false,
+                status: "none".to_string(),
+                language: "id".to_string(),
+                words: vec![],
+                edits: vec![],
+                style: default_caption_style(),
+            },
+            overlays: vec![],
+            audio: CompositionAudio {
+                gain_db: 0.0,
+                normalize: AudioNormalizeConfig {
+                    enabled: false,
+                    target_lufs: -14.0,
+                },
+            },
+            template: None,
+            export: CompositionExportConfig {
+                preset: "standard".to_string(),
+                audio_kbps: 160,
+            },
+        };
+        let (_, comp_hash) = canonicalize_and_hash(&comp).unwrap();
+
+        let coordinator = JobCoordinator::new();
+        let key = compute_export_idempotency_key(&proj.id, &comp_hash);
+        let (job, token) = match coordinator.begin_export(&store, &proj.id, &key).unwrap() {
+            StartJobDisposition::Started { job, token } => (job, token),
+            _ => panic!("expected Started export job"),
+        };
+
+        (
+            tmp,
+            ws,
+            store,
+            proj,
+            comp,
+            comp_hash,
+            coordinator,
+            job,
+            token,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_verify_output_rejects_bad_probe_streams() {
+        use crate::download::tests::setup_fake_components;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let _ = setup_fake_components(&ws, &store);
+        let resolver = ComponentResolver::new(ws.clone(), store.clone(), Default::default());
+        let ffprobe = resolver
+            .resolve_executable("ffmpeg", "ffprobe.exe")
+            .unwrap();
+        let dummy_mp4 = ws.join("sample.mp4");
+        std::fs::write(&dummy_mp4, b"FAKE").unwrap();
+        let cancel = CancellationToken::new();
+
+        // Happy path passes
+        verify_output(
+            &ffprobe.path,
+            &dummy_mp4,
+            15_000,
+            true,
+            &ws,
+            &[
+                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+            ],
+            &cancel,
+        )
+        .await
+        .expect("export_ok should pass");
+
+        for bad_scenario in &[
+            "export_wrong_dim",
+            "export_wrong_fps",
+            "export_wrong_codec",
+            "export_wrong_pixfmt",
+            "export_bad_format",
+            "export_no_audio",
+            "export_bad_duration",
+        ] {
+            let res = verify_output(
+                &ffprobe.path,
+                &dummy_mp4,
+                15_000,
+                true,
+                &ws,
+                &[
+                    (
+                        "CLIPPER_FAKE_FFPROBE_SCENARIO".into(),
+                        (*bad_scenario).into(),
+                    ),
+                    ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                ],
+                &cancel,
+            )
+            .await;
+            assert!(
+                res.is_err(),
+                "scenario {} must fail verify_output",
+                bad_scenario
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_happy_path_persists_encoder_and_stats() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+        let events = Arc::new(Mutex::new(Vec::<JobEventPayload>::new()));
+        let ev_sink = events.clone();
+
+        let outcome = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj.clone(),
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir.clone(),
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(move |ev| {
+                ev_sink.lock().unwrap().push(ev);
+            }),
+            extra_sidecar_env: vec![
+                ("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "success".into()),
+                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+            ],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .expect("happy path export should succeed");
+
+        let final_path = PathBuf::from(&outcome.output_path);
+        assert!(final_path.is_file());
+        assert!(final_path.starts_with(&out_dir));
+        assert_eq!(outcome.width, 1080);
+        assert_eq!(outcome.height, 1920);
+        assert_eq!(outcome.fps, 30);
+        assert_eq!(outcome.encoder_used, "h264_nvenc");
+        assert!(!job_temp_dir(&ws, &job.id).unwrap().exists());
+        assert!(coordinator.active_export_job_id().is_none());
+
+        // Stage order + monotonic percent + terminal succeeded
+        let emitted = events.lock().unwrap().clone();
+        assert_eq!(emitted.last().unwrap().state, "succeeded");
+        assert_eq!(emitted.last().unwrap().overall.percent, 100.0);
+        for w in emitted.windows(2) {
+            assert!(w[1].overall.percent >= w[0].overall.percent);
+        }
+        assert!(emitted.iter().any(|e| e.stage.id == "render"));
+        assert!(emitted.iter().any(|e| e.stage.id == "verify"));
+        assert!(emitted.iter().any(|e| e.stage.id == "finalize"));
+
+        // Stage stats calibrated + working encoder persisted
+        let rate = store
+            .get_median_rate("test-amd", "render", "h264_nvenc", 5)
+            .unwrap();
+        assert!(rate.is_some());
+        let enc_state =
+            crate::encoder::get_encoder_status(&store, &test_hw_profile_with_amd_gpu()).unwrap();
+        assert_eq!(enc_state.cached_encoder.as_deref(), Some("h264_nvenc"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_ticket_hash_mismatch_refuses_render() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+
+        let err = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir.clone(),
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![],
+            ticket_provider: Box::new(MismatchTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .unwrap_err();
+
+        match err {
+            ExportPipelineError::Failed { code, .. } => assert_eq!(code, "E_TICKET_INVALID"),
+            other => panic!("Expected ticket error, got {:?}", other),
+        }
+        assert!(!out_dir.exists());
+        assert!(coordinator.active_export_job_id().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_disk_low_precondition() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+
+        let err = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir,
+            free_space_override: Some(1024), // 1 KB -> E_DISK_LOW
+            cancel_token: token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .unwrap_err();
+
+        match err {
+            ExportPipelineError::Failed { code, .. } => assert_eq!(code, "E_DISK_LOW"),
+            other => panic!("Expected E_DISK_LOW, got {:?}", other),
+        }
+        let errs = store.list_error_events(None, 10).unwrap();
+        assert!(errs.iter().any(|e| e.code == "E_DISK_LOW"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_fallback_at_2s_to_h264_mf() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+        let events = Arc::new(Mutex::new(Vec::<JobEventPayload>::new()));
+        let ev_sink = events.clone();
+
+        let outcome = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir,
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(move |ev| {
+                ev_sink.lock().unwrap().push(ev);
+            }),
+            extra_sidecar_env: vec![
+                (
+                    "CLIPPER_FAKE_EXPORT_SCENARIO".into(),
+                    "fail_at_2s_then_succeed".into(),
+                ),
+                (
+                    "CLIPPER_FAKE_FAIL_ENCODER".into(),
+                    "h264_nvenc,h264_qsv,h264_amf".into(),
+                ),
+                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+            ],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .expect("fallback should succeed with h264_mf");
+
+        assert_eq!(outcome.encoder_used, "h264_mf");
+        assert!(outcome
+            .fallback_messages
+            .iter()
+            .any(|m| m.contains("h264_amf") && m.contains("h264_mf")));
+
+        let emitted = events.lock().unwrap().clone();
+        assert!(emitted.iter().any(|e| {
+            e.detail
+                .as_ref()
+                .and_then(|d| d.get("fallbackNotice"))
+                .is_some_and(|m| m.contains("h264_amf") && m.contains("h264_mf"))
+        }));
+        let errs = store.list_error_events(None, 10).unwrap();
+        assert!(errs.iter().any(|e| e.stage == "render_fallback"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_late_failure_does_not_fallback() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+
+        let err = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir,
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "fail_at_10s".into())],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .unwrap_err();
+
+        match err {
+            ExportPipelineError::Failed { code, .. } => assert_eq!(code, "E_RENDER_FAILED"),
+            other => panic!("Expected E_RENDER_FAILED, got {:?}", other),
+        }
+        // Did NOT trigger fallback history
+        let errs = store.list_error_events(None, 10).unwrap();
+        assert!(!errs.iter().any(|e| e.stage == "render_fallback"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_all_encoders_fail_returns_unavailable() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+
+        let err = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir,
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "all_fail".into())],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .unwrap_err();
+
+        match err {
+            ExportPipelineError::Failed { code, .. } => assert_eq!(code, "E_ENCODER_UNAVAILABLE"),
+            other => panic!("Expected E_ENCODER_UNAVAILABLE, got {:?}", other),
+        }
+        let errs = store.list_error_events(None, 10).unwrap();
+        assert!(errs.iter().any(|e| e.code == "E_ENCODER_UNAVAILABLE"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_export_job_cancel_kills_sidecar_and_leaves_no_partial_file() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, token) =
+            setup_export_fixture();
+        let out_dir = ws.join("exports");
+        let events = Arc::new(Mutex::new(Vec::<JobEventPayload>::new()));
+        let ev_sink = events.clone();
+
+        let cancel_trigger = token.clone();
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            cancel_trigger.cancel();
+        });
+
+        let err = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: job.clone(),
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir.clone(),
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: token,
+            event_sink: Arc::new(move |ev| {
+                ev_sink.lock().unwrap().push(ev);
+            }),
+            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "stall".into())],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .unwrap_err();
+
+        let _ = handle.await;
+        assert!(matches!(err, ExportPipelineError::Cancelled));
+        assert!(!job_temp_dir(&ws, &job.id).unwrap().exists());
+        let mp4_count = std::fs::read_dir(&out_dir)
+            .map(|rd| rd.filter_map(|e| e.ok()).count())
+            .unwrap_or(0);
+        assert_eq!(mp4_count, 0, "Cancelled export must leave no partial file");
+        assert!(coordinator.active_export_job_id().is_none());
+        let emitted = events.lock().unwrap();
+        assert_eq!(emitted.last().unwrap().state, "cancelled");
+    }
+
+    #[tokio::test]
+    async fn test_export_crash_recovery_reconcile_and_retry_succeeds() {
+        let (_tmp, ws, store, proj, comp, comp_hash, coordinator, job, _token) =
+            setup_export_fixture();
+        // Simulate crash mid-render with temp artifact present
+        JobRepo::new(&store)
+            .mark_running(&job.id, "render")
+            .unwrap();
+        let tmp_job = job_temp_dir(&ws, &job.id).unwrap();
+        std::fs::create_dir_all(&tmp_job).unwrap();
+        std::fs::write(tmp_job.join("out.mp4"), b"PARTIAL_BEFORE_CRASH").unwrap();
+        coordinator.finish_active(&job.id);
+
+        // Next launch: reconcile marks job interrupted and cleans orphan temp dir
+        let report = JobCoordinator::reconcile_startup(&ws, &store);
+        assert_eq!(report.interrupted_job_ids, vec![job.id.clone()]);
+        assert!(!tmp_job.exists());
+        let after_reconcile = JobRepo::new(&store).get(&job.id).unwrap().unwrap();
+        assert_eq!(after_reconcile.status, "interrupted");
+
+        // User clicks Ulangi (retry_export)
+        let (retried_job, retry_token) = coordinator.retry_export(&store, &job.id).unwrap();
+        assert_eq!(retried_job.attempt, job.attempt + 1);
+
+        let out_dir = ws.join("exports");
+        let outcome = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job: retried_job,
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: test_hw_profile_with_amd_gpu(),
+            device_profile: "test-amd".to_string(),
+            output_dir: out_dir,
+            free_space_override: Some(10 * 1024 * 1024 * 1024),
+            cancel_token: retry_token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![
+                ("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "success".into()),
+                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+            ],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .expect("retry after crash should succeed");
+
+        assert!(PathBuf::from(&outcome.output_path).is_file());
+    }
+
+    #[tokio::test]
+    #[ignore = "Local-only live FFmpeg export verification (requires CLIPPER_LIVE_SAMPLE_MP4 & CLIPPER_LIVE_FFMPEG_DIR)"]
+    async fn test_live_ffmpeg_export_end_to_end() {
+        let sample_mp4 = std::env::var("CLIPPER_LIVE_SAMPLE_MP4")
+            .expect("Set CLIPPER_LIVE_SAMPLE_MP4 to a valid local MP4 clip");
+        let ffmpeg_dir = PathBuf::from(std::env::var("CLIPPER_LIVE_FFMPEG_DIR").expect(
+            "Set CLIPPER_LIVE_FFMPEG_DIR to directory containing ffmpeg.exe & ffprobe.exe",
+        ));
+
+        let ffmpeg_exe = ffmpeg_dir.join("ffmpeg.exe");
+        let ffprobe_exe = ffmpeg_dir.join("ffprobe.exe");
+        assert!(ffmpeg_exe.is_file(), "Missing {:?}", ffmpeg_exe);
+        assert!(ffprobe_exe.is_file(), "Missing {:?}", ffprobe_exe);
+
+        let (_tmp, ws, store, proj, mut comp, _hash, coordinator, job, token) =
+            setup_export_fixture();
+
+        // Point component override at real FFmpeg and source at sample MP4
+        let comp_path = ws.join("cache/youtube/aqz-KE-bpKQ/src.mp4");
+        std::fs::copy(&sample_mp4, &comp_path).unwrap();
+        comp.timeline[0].in_ms = 0;
+        comp.timeline[0].out_ms = 5_000;
+        let (_, comp_hash) = crate::composition::canonicalize_and_hash(&comp).unwrap();
+
+        let _ = store.set_setting("component_override_ffmpeg", &ffmpeg_exe.to_string_lossy());
+
+        let out_dir = ws.join("exports_live");
+        let outcome = execute_export_job(ExportRunParams {
+            ws_root: ws.clone(),
+            store: store.clone(),
+            coordinator: coordinator.clone(),
+            job,
+            project: proj,
+            composition: comp,
+            composition_hash: comp_hash,
+            hw_profile: crate::hardware::probe_hardware_profile(),
+            device_profile: "live-local".to_string(),
+            output_dir: out_dir,
+            free_space_override: None,
+            cancel_token: token,
+            event_sink: Arc::new(|_| {}),
+            extra_sidecar_env: vec![],
+            ticket_provider: Box::new(FakeTicketProvider),
+            source_has_audio: true,
+        })
+        .await
+        .expect("live FFmpeg export should pass render + ffprobe verify + finalize");
+
+        let final_path = PathBuf::from(&outcome.output_path);
+        assert!(final_path.is_file());
+        assert!(outcome.file_size_bytes > 1024);
     }
 }

@@ -250,6 +250,10 @@
       "title": "Komposisi tidak valid",
       "body": "Data edit komposisi tidak memenuhi aturan validasi atau batas durasi klip."
     },
+    "E_TICKET_INVALID": {
+      "title": "Tiket ekspor tidak valid",
+      "body": "Tiket ekspor gagal diverifikasi atau komposisi berubah setelah tiket dibuat. Coba ekspor ulang."
+    },
     "E_UNKNOWN": {
       "title": "Terjadi kesalahan",
       "body": "Terjadi kendala tak terduga. Silakan coba lagi atau buka tab Diagnostik untuk menyalin laporan."

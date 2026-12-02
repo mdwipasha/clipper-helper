@@ -180,6 +180,35 @@ fn handle_ffprobe(args: &[String]) {
             r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"30/1"}}],"format":{{"format_name":"mp4","duration":"{}","size":"102400"}}}}"#,
             dur
         ),
+        "export_ok" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1080,"height":1920,"avg_frame_rate":"30/1","r_frame_rate":"30/1"}},{{"codec_type":"audio","codec_name":"aac","sample_rate":"48000"}}],"format":{{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"{}","size":"5242880"}}}}"#,
+            dur
+        ),
+        "export_wrong_dim" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1920,"height":1080,"r_frame_rate":"30/1"}},{{"codec_type":"audio","codec_name":"aac"}}],"format":{{"format_name":"mov,mp4","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_wrong_fps" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1080,"height":1920,"r_frame_rate":"60/1"}},{{"codec_type":"audio","codec_name":"aac"}}],"format":{{"format_name":"mov,mp4","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_wrong_codec" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"vp9","pix_fmt":"yuv420p","width":1080,"height":1920,"r_frame_rate":"30/1"}},{{"codec_type":"audio","codec_name":"aac"}}],"format":{{"format_name":"mov,mp4","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_wrong_pixfmt" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv444p","width":1080,"height":1920,"r_frame_rate":"30/1"}},{{"codec_type":"audio","codec_name":"aac"}}],"format":{{"format_name":"mov,mp4","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_bad_format" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1080,"height":1920,"r_frame_rate":"30/1"}},{{"codec_type":"audio","codec_name":"aac"}}],"format":{{"format_name":"matroska,webm","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_no_audio" => format!(
+            r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1080,"height":1920,"r_frame_rate":"30/1"}}],"format":{{"format_name":"mov,mp4","duration":"{}","size":"102400"}}}}"#,
+            dur
+        ),
+        "export_bad_duration" => r#"{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1080,"height":1920,"r_frame_rate":"30/1"},{"codec_type":"audio","codec_name":"aac"}],"format":{"format_name":"mov,mp4","duration":"3.0","size":"102400"}}"#.to_string(),
         "fail" => {
             eprintln!("Invalid data found when processing input");
             std::process::exit(1);
@@ -193,23 +222,83 @@ fn handle_ffprobe(args: &[String]) {
 }
 
 fn handle_ffmpeg_proxy(args: &[String]) {
-    let scenario =
-        env::var("CLIPPER_FAKE_FFMPEG_SCENARIO").unwrap_or_else(|_| "success".to_string());
-    if scenario == "fail" {
-        eprintln!("[h264_mf] Error initializing MediaFoundation encoder");
+    let scenario = env::var("CLIPPER_FAKE_EXPORT_SCENARIO")
+        .or_else(|_| env::var("CLIPPER_FAKE_FFMPEG_SCENARIO"))
+        .unwrap_or_else(|_| "success".to_string());
+    let encoder = arg_value(args, "-c:v").unwrap_or_default();
+    let fail_encoder = env::var("CLIPPER_FAKE_FAIL_ENCODER").unwrap_or_default();
+    let encoder_matches_fail =
+        !fail_encoder.is_empty() && fail_encoder.split(',').any(|e| e.trim() == encoder);
+
+    if scenario == "fail"
+        || scenario == "all_fail"
+        || (scenario == "fallback_init" && encoder_matches_fail)
+    {
+        eprintln!(
+            "[{}] Error initializing hardware encoder: device busy",
+            encoder
+        );
         std::process::exit(1);
     }
+
+    if scenario == "fail_at_2s_then_succeed" && encoder_matches_fail {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "frame=45");
+        let _ = writeln!(out, "fps=30.0");
+        let _ = writeln!(out, "total_size=262144");
+        let _ = writeln!(out, "out_time_us=1500000");
+        let _ = writeln!(out, "speed=1.50x");
+        let _ = writeln!(out, "progress=continue");
+        let _ = out.flush();
+        eprintln!(
+            "[{}] Error submitting frame to encoder: device lost",
+            encoder
+        );
+        std::process::exit(1);
+    }
+
+    if scenario == "fail_at_10s" {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "frame=300");
+        let _ = writeln!(out, "fps=30.0");
+        let _ = writeln!(out, "total_size=2097152");
+        let _ = writeln!(out, "out_time_us=10000000");
+        let _ = writeln!(out, "speed=2.00x");
+        let _ = writeln!(out, "progress=continue");
+        let _ = out.flush();
+        eprintln!("muxer: unexpected mid-stream I/O fault at 10s");
+        std::process::exit(1);
+    }
+
+    if scenario == "stall" {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "frame=30");
+        let _ = writeln!(out, "fps=30.0");
+        let _ = writeln!(out, "total_size=131072");
+        let _ = writeln!(out, "out_time_us=1000000");
+        let _ = writeln!(out, "speed=1.00x");
+        let _ = writeln!(out, "progress=continue");
+        let _ = out.flush();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
+    }
+
     let out_path = args
         .last()
         .cloned()
         .unwrap_or_else(|| "proxy.mp4".to_string());
     let mut out = std::io::stdout().lock();
-    for step in [20_000_000u64, 45_000_000, 70_000_000] {
+    let steps: &[u64] = if env::var("CLIPPER_FAKE_EXPORT_SCENARIO").is_ok() {
+        &[5_000_000u64, 10_000_000, 15_000_000]
+    } else {
+        &[20_000_000u64, 45_000_000, 70_000_000]
+    };
+    for &step in steps {
         let _ = writeln!(out, "frame={}", (step / 1_000_000) * 30);
-        let _ = writeln!(out, "fps=105.0");
+        let _ = writeln!(out, "fps=90.0");
         let _ = writeln!(out, "total_size=1048576");
         let _ = writeln!(out, "out_time_us={}", step);
-        let _ = writeln!(out, "speed=3.50x");
+        let _ = writeln!(out, "speed=3.00x");
         let _ = writeln!(out, "progress=continue");
         let _ = out.flush();
         std::thread::sleep(std::time::Duration::from_millis(10));
