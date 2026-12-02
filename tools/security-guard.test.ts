@@ -259,6 +259,7 @@ describe('Security Baseline Guard', () => {
       expect(str.includes('dev_reset_manifest_sequence_floor')).toBe(false);
       expect(str.includes('dev_set_custom_ffmpeg')).toBe(false);
       expect(str.includes('dev_clear_custom_ffmpeg')).toBe(false);
+      expect(str.includes('dev_import_fixture_project')).toBe(false);
       expect(str.includes('find_node_executable')).toBe(false);
       expect(str.includes('CLIPPER_DEV_NODE_PATH')).toBe(false);
       expect(str.includes('fnm_multishells')).toBe(false);

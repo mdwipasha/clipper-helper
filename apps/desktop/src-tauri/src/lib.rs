@@ -133,6 +133,7 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dev_commands::dev_reset_manifest_sequence_floor,
             dev_commands::dev_set_custom_ffmpeg,
             dev_commands::dev_clear_custom_ffmpeg,
+            dev_commands::dev_import_fixture_project,
         ])
 }
 
@@ -225,6 +226,7 @@ pub fn export_typescript_bindings() -> Result<(), String> {
             dev_commands::dev_reset_manifest_sequence_floor,
             dev_commands::dev_set_custom_ffmpeg,
             dev_commands::dev_clear_custom_ffmpeg,
+            dev_commands::dev_import_fixture_project,
         ]);
     let dev_bindings_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/bindings.dev.ts");

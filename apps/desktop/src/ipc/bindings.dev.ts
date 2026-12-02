@@ -250,6 +250,26 @@ export const commands = {
       else return { status: 'error', error: e as any };
     }
   },
+  /**
+   * Debug-only: imports a local generated MP4 fixture into the workspace as an already-downloaded
+   * project with verified metadata and initial composition (bypassing YouTube).
+   */
+  async devImportFixtureProject(
+    fixturePath: string,
+    title: string | null,
+    inMs: number | null,
+    outMs: number | null
+  ): Promise<Result<DevImportedFixtureProject, DevCommandError>> {
+    try {
+      return {
+        status: 'ok',
+        data: await TAURI_INVOKE('dev_import_fixture_project', { fixturePath, title, inMs, outMs }),
+      };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
 };
 
 /** user-defined events **/
@@ -324,6 +344,17 @@ export type DevFixtureServerStatus = {
   port: number | null;
   url: string | null;
   error: string | null;
+};
+export type DevImportedFixtureProject = {
+  project_id: string;
+  title: string;
+  rel_path: string;
+  composition_json: string;
+  comp_hash: string;
+  duration_ms: number;
+  width: number;
+  height: number;
+  fps: number;
 };
 export type DevInstallOutcome = {
   ok: boolean;
