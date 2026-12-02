@@ -583,11 +583,14 @@ async fn test_dev_panel_full_flow_sequence() {
     .expect("fetch and verify manifest must succeed");
 
     assert!(manifest.sequence >= 1);
-    let tiny_entry = manifest
+    let mut tiny_entry = manifest
         .components
         .iter()
         .find(|c| c.component == "ggml-tiny.bin")
-        .expect("ggml-tiny.bin must be present in dev fixtures");
+        .expect("ggml-tiny.bin must be present in dev fixtures")
+        .clone();
+    // Point artifact download URL at the actual ephemeral fixture server port
+    tiny_entry.url = format!("{}/models/ggml-tiny.bin", server_url);
 
     // 3. Download ggml-tiny.bin with progress
     let temp_dest = TempDir::new().expect("dest dir");
@@ -596,7 +599,7 @@ async fn test_dev_panel_full_flow_sequence() {
     let p_clone = progress_events.clone();
 
     download_and_verify_component(
-        tiny_entry,
+        &tiny_entry,
         &dest_file,
         move |p| {
             p_clone.lock().unwrap().push(p);
