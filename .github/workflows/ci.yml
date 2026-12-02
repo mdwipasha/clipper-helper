@@ -99,7 +99,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Tauri version parity (tauri info)
+      - name: Verify Tauri version parity (GATE)
         shell: powershell
         run: |
           $info = pnpm --filter @clipper-helper/desktop tauri info
@@ -114,11 +114,94 @@ jobs:
             Write-Error "Tauri package/crate version mismatch detected!"
             exit 1
           }
-          $outdatedTauri = $cleanInfo | Where-Object { $_ -match '^\s*-\s+(tauri\b|tauri-|@tauri-apps/)' -and $_ -match '\(outdated' }
-          if ($outdatedTauri) {
-            Write-Error "Outdated direct Tauri package/crate detected:`n$($outdatedTauri -join "`n")"
+
+          $rustPkgs = @{}
+          $jsPkgs = @{}
+          foreach ($line in $cleanInfo) {
+            if ($line -match '^\s*-\s+(tauri(?:-[a-z0-9-]+)?)\b[^:]*:\s*(\d+\.\d+)\.\d+') {
+              $rustPkgs[$Matches[1]] = $Matches[2]
+            } elseif ($line -match '^\s*-\s+(@tauri-apps/[a-z0-9-]+)\b[^:]*:\s*(\d+\.\d+)\.\d+') {
+              $jsPkgs[$Matches[1]] = $Matches[2]
+            }
+          }
+
+          foreach ($reqRust in @('tauri')) {
+            if (-not $rustPkgs.ContainsKey($reqRust)) {
+              Write-Error "Missing required Rust crate '$reqRust' in tauri info output"
+              exit 1
+            }
+          }
+          foreach ($reqJs in @('@tauri-apps/api', '@tauri-apps/cli')) {
+            if (-not $jsPkgs.ContainsKey($reqJs)) {
+              Write-Error "Missing required JS package '$reqJs' in tauri info output"
+              exit 1
+            }
+          }
+
+          if ($rustPkgs['tauri'] -ne $jsPkgs['@tauri-apps/api']) {
+            Write-Error "Tauri parity mismatch: crate tauri ($($rustPkgs['tauri']).x) vs @tauri-apps/api ($($jsPkgs['@tauri-apps/api']).x)"
             exit 1
           }
+          if ($rustPkgs['tauri'] -ne $jsPkgs['@tauri-apps/cli']) {
+            Write-Error "Tauri parity mismatch: crate tauri ($($rustPkgs['tauri']).x) vs @tauri-apps/cli ($($jsPkgs['@tauri-apps/cli']).x)"
+            exit 1
+          }
+
+          foreach ($jsName in $jsPkgs.Keys) {
+            if ($jsName -match '^@tauri-apps/plugin-(.+)$') {
+              $pluginSuffix = $Matches[1]
+              $rustName = "tauri-plugin-$pluginSuffix"
+              if ($rustPkgs.ContainsKey($rustName) -and ($jsPkgs[$jsName] -ne $rustPkgs[$rustName])) {
+                Write-Error "Tauri plugin parity mismatch: $rustName ($($rustPkgs[$rustName]).x) vs $jsName ($($jsPkgs[$jsName]).x)"
+                exit 1
+              }
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path tauri-reports | Out-Null
+          $cleanInfo | Set-Content -Path "tauri-reports/tauri-info.txt" -Encoding UTF8
+          Write-Host "Tauri JS <-> Rust major.minor parity verified cleanly (tauri=$($rustPkgs['tauri']).x)."
+
+      - name: Report outdated Tauri packages/crates (non-failing)
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path tauri-reports | Out-Null
+          $cleanInfo = if (Test-Path "tauri-reports/tauri-info.txt") {
+            Get-Content -Path "tauri-reports/tauri-info.txt" -Encoding UTF8
+          } else {
+            $raw = pnpm --filter @clipper-helper/desktop tauri info
+            $raw | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' }
+          }
+
+          $outdatedLines = @($cleanInfo | Where-Object { $_ -match '^\s*-\s+' -and $_ -match '\(outdated' })
+          $md = @()
+          $md += "### Tauri Outdated Packages/Crates Report (Non-Failing)"
+          $md += ""
+          if ($outdatedLines.Count -eq 0) {
+            $md += "All installed Tauri packages and crates match latest upstream releases."
+          } else {
+            $md += "Found $($outdatedLines.Count) outdated Tauri-family entry/entries (informational only — upgrades are manual in a dedicated PR):"
+            $md += ""
+            foreach ($line in $outdatedLines) {
+              $md += "- ``$($line.Trim() -replace '^\-\s*', '')``"
+            }
+          }
+
+          $reportPath = "tauri-reports/tauri-outdated-report.md"
+          $md -join "`n" | Set-Content -Path $reportPath -Encoding UTF8
+          Write-Host ($md -join "`n")
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($md -join "`n") -Encoding UTF8
+          }
+
+      - name: Upload Tauri Outdated Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-outdated-report
+          path: tauri-reports/tauri-outdated-report.md
+          if-no-files-found: warn
 
       - name: Check code formatting
         run: pnpm run format

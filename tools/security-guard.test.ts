@@ -294,4 +294,106 @@ describe('Security Baseline Guard', () => {
       expect(file).not.toMatch(/id_ed25519/i);
     }
   });
+
+  it('enforces exact pinned versions across workspace package.json and Cargo.toml plus Tauri JS/Rust parity', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const packageJsonPaths = [
+      'package.json',
+      'apps/bridge/package.json',
+      'apps/desktop/package.json',
+      'packages/i18n/package.json',
+      'packages/rules-engine/package.json',
+      'packages/shared/package.json',
+      'tools/package.json',
+    ];
+    const exactSemver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+    for (const rel of packageJsonPaths) {
+      const full = path.join(repoRoot, rel);
+      const pkg = JSON.parse(fs.readFileSync(full, 'utf8')) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      for (const section of [pkg.dependencies, pkg.devDependencies]) {
+        if (!section) continue;
+        for (const [name, ver] of Object.entries(section)) {
+          const valid = ver === 'workspace:*' || exactSemver.test(ver);
+          expect(valid, `${rel}: dependency "${name}" has unpinned version "${ver}"`).toBe(true);
+        }
+      }
+    }
+
+    const cargoTomlPaths = [
+      'apps/desktop/src-tauri/Cargo.toml',
+      'apps/desktop/src-tauri/crates/fake-sidecar/Cargo.toml',
+      'apps/desktop/src-tauri/crates/harness-supervisor/Cargo.toml',
+    ];
+    const exactCargoPin = /^=\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+    const cargoVersions = new Map<string, string>();
+
+    for (const rel of cargoTomlPaths) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      const lines = content.split(/\r?\n/);
+      let inDepsSection = false;
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        if (line.startsWith('[')) {
+          inDepsSection = /dependencies\]$/.test(line);
+          continue;
+        }
+        if (!inDepsSection) continue;
+
+        // Inline version string: foo = "=1.2.3"
+        const simpleMatch = line.match(/^([A-Za-z0-9_-]+)\s*=\s*"([^"]+)"/);
+        if (simpleMatch) {
+          const [, crateName, ver] = simpleMatch;
+          expect(
+            exactCargoPin.test(ver!),
+            `${rel}: crate "${crateName}" must use exact '=' pin, got "${ver}"`
+          ).toBe(true);
+          if (rel === 'apps/desktop/src-tauri/Cargo.toml') {
+            cargoVersions.set(crateName!, ver!.slice(1));
+          }
+          continue;
+        }
+
+        // Table version property (single-line or opening of multi-line): foo = { version = "=1.2.3", ...
+        const tableMatch = line.match(/^([A-Za-z0-9_-]+)\s*=\s*\{[^}]*version\s*=\s*"([^"]+)"/);
+        if (tableMatch) {
+          const [, crateName, ver] = tableMatch;
+          expect(
+            exactCargoPin.test(ver!),
+            `${rel}: crate "${crateName}" must use exact '=' pin, got "${ver}"`
+          ).toBe(true);
+          if (rel === 'apps/desktop/src-tauri/Cargo.toml') {
+            cargoVersions.set(crateName!, ver!.slice(1));
+          }
+        }
+      }
+    }
+
+    // Verify JS <-> Rust Tauri major.minor parity directly from pinned manifests
+    const desktopPkg = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'apps/desktop/package.json'), 'utf8')
+    ) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    const majorMinor = (v: string | undefined) => {
+      expect(v, 'expected version string').toBeDefined();
+      const parts = v!.split('.');
+      return `${parts[0]}.${parts[1]}`;
+    };
+
+    const tauriRustMm = majorMinor(cargoVersions.get('tauri'));
+    expect(majorMinor(desktopPkg.dependencies['@tauri-apps/api'])).toBe(tauriRustMm);
+    expect(majorMinor(desktopPkg.devDependencies['@tauri-apps/cli'])).toBe(tauriRustMm);
+    expect(majorMinor(desktopPkg.dependencies['@tauri-apps/plugin-opener'])).toBe(
+      majorMinor(cargoVersions.get('tauri-plugin-opener'))
+    );
+    expect(majorMinor(desktopPkg.dependencies['@tauri-apps/plugin-dialog'])).toBe(
+      majorMinor(cargoVersions.get('tauri-plugin-dialog'))
+    );
+  });
 });
