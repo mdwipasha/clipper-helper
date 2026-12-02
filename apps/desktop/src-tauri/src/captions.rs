@@ -2477,6 +2477,24 @@ pub async fn execute_captions_job(
         "edited",
     );
 
+    let mut timing_mix = crate::store::CaptionTimingMix::default();
+    for w in &updated_comp.captions.words {
+        match w.timing_source.as_str() {
+            "dtw" => timing_mix.dtw = timing_mix.dtw.saturating_add(1),
+            "interpolated" => timing_mix.interpolated = timing_mix.interpolated.saturating_add(1),
+            _ => timing_mix.segment = timing_mix.segment.saturating_add(1),
+        }
+    }
+    let _ = store.record_caption_run_metric(
+        &project_id,
+        &job.id,
+        model.as_str(),
+        diagnostics.measured_rtf,
+        diagnostics.dtw_ratio,
+        updated_comp.captions.words.len() as u64,
+        timing_mix,
+    );
+
     let dominant_timing_source = updated_comp
         .captions
         .words

@@ -3107,6 +3107,23 @@ fn save_composition_inner(
             AppCommandError::simple("E_UNKNOWN", msg.clone(), msg)
         })?;
 
+    if !parsed_new.captions.edits.is_empty() || parsed_new.captions.status != "none" {
+        let mut counts = crate::store::CaptionEditCounts::default();
+        for edit in &parsed_new.captions.edits {
+            if edit.deleted == Some(true) {
+                counts.words_deleted = counts.words_deleted.saturating_add(1);
+            } else if edit.inserted_after.is_some() {
+                counts.words_inserted = counts.words_inserted.saturating_add(1);
+            } else if edit.text.is_some() {
+                counts.words_edited = counts.words_edited.saturating_add(1);
+            }
+            if edit.t0.is_some() || edit.t1.is_some() {
+                counts.timing_nudges = counts.timing_nudges.saturating_add(1);
+            }
+        }
+        let _ = store.update_caption_run_edits(&existing.id, counts);
+    }
+
     Ok(SaveCompositionOutcome {
         project: updated,
         composition_json: canonical_json,

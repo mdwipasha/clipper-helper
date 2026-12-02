@@ -686,6 +686,87 @@ fn assemble_detail_section(
         embed_disabled_count, fallback_count, config_error_count
     );
 
+    let cap_summary = LocalStore::caption_summary_from_safe_settings(safe_settings);
+    let _ = writeln!(s, "\n### Caption");
+    if cap_summary.runs_count == 0 {
+        let _ = writeln!(s, "(belum ada riwayat pembuatan caption lokal)");
+    } else {
+        let edit_rate_pct = cap_summary.edit_rate() * 100.0;
+        let _ = writeln!(
+            s,
+            "{}",
+            cap_list_line(
+                &format!(
+                    "- aggregate: runs={} | words_total={} | edited={} deleted={} inserted={} nudges={} | edit_rate={:.1}%",
+                    cap_summary.runs_count,
+                    cap_summary.words_total,
+                    cap_summary.words_edited,
+                    cap_summary.words_deleted,
+                    cap_summary.words_inserted,
+                    cap_summary.timing_nudges,
+                    edit_rate_pct
+                ),
+                MAX_REPORT_LIST_LINE_CHARS
+            )
+        );
+        let _ = writeln!(
+            s,
+            "{}",
+            cap_list_line(
+                &format!(
+                    "- last_run: model={} | rtf={} | dtw_ratio={} | timingSource={{dtw={}, interpolated={}, segment={}}}",
+                    cap_summary.last_model.as_deref().unwrap_or("-"),
+                    cap_summary
+                        .last_rtf
+                        .map(|v| format!("{:.2}", v))
+                        .unwrap_or_else(|| "-".to_string()),
+                    cap_summary
+                        .last_dtw_ratio
+                        .map(|v| format!("{:.2}", v))
+                        .unwrap_or_else(|| "-".to_string()),
+                    cap_summary.timing_mix.dtw,
+                    cap_summary.timing_mix.interpolated,
+                    cap_summary.timing_mix.segment
+                ),
+                MAX_REPORT_LIST_LINE_CHARS
+            )
+        );
+        for run in cap_summary.recent_runs.iter().take(3) {
+            let run_changed = run
+                .words_edited
+                .saturating_add(run.words_deleted)
+                .saturating_add(run.words_inserted);
+            let run_rate = if run.words_total > 0 {
+                (run_changed as f64 / run.words_total as f64) * 100.0
+            } else {
+                0.0
+            };
+            let _ = writeln!(
+                s,
+                "{}",
+                cap_list_line(
+                    &format!(
+                        "  - run={} model={} rtf={:.2} dtw_ratio={:.2} words={} edit_rate={:.1}% (e={},d={},i={},n={}) mix={{dtw:{},interp:{},seg:{}}}",
+                        run.run_id,
+                        run.model,
+                        run.rtf,
+                        run.dtw_ratio,
+                        run.words_total,
+                        run_rate,
+                        run.words_edited,
+                        run.words_deleted,
+                        run.words_inserted,
+                        run.timing_nudges,
+                        run.timing_mix.dtw,
+                        run.timing_mix.interpolated,
+                        run.timing_mix.segment
+                    ),
+                    MAX_REPORT_LIST_LINE_CHARS
+                )
+            );
+        }
+    }
+
     let _ = writeln!(s, "\n### Pengaturan (Allowlist Non-Sensitif)");
     if safe_settings.is_empty() {
         let _ = writeln!(s, "(belum ada pengaturan tersimpan)");
@@ -1430,5 +1511,68 @@ mod tests {
         assert!(bundle
             .full_text
             .contains("embed_disabled_count=1 fallback_count=0 config_error_count=1"));
+    }
+
+    #[test]
+    fn test_caption_section_and_edit_rate_in_report() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().to_path_buf();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        store
+            .record_caption_run_metric(
+                "proj-secret-title",
+                "cap-1",
+                "small-q5_1",
+                0.62,
+                0.96,
+                20,
+                crate::store::CaptionTimingMix {
+                    dtw: 18,
+                    interpolated: 2,
+                    segment: 0,
+                },
+            )
+            .unwrap();
+        store
+            .update_caption_run_edits(
+                "proj-secret-title",
+                crate::store::CaptionEditCounts {
+                    words_edited: 2,
+                    words_deleted: 1,
+                    words_inserted: 1,
+                    timing_nudges: 3,
+                },
+            )
+            .unwrap();
+
+        let hw = mock_hw();
+        let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
+        let snapshot = resolver.diagnostics_snapshot().unwrap();
+        let speech_state = resolve_speech_model_state(&store, hw.ram_bytes_u64()).unwrap();
+        let encoder_status = get_encoder_status(&store, &hw).unwrap();
+
+        let bundle = build_diagnostics_report(
+            &ws,
+            &store,
+            &hw,
+            &snapshot,
+            &speech_state,
+            &encoder_status,
+            &DiagnosticsReportOptions {
+                user_note: String::new(),
+                include_video_ids: false,
+                app_version: "0.1.0".into(),
+                crash_record: None,
+            },
+        );
+
+        assert!(bundle.full_text.contains("### Caption"));
+        assert!(bundle.full_text.contains(
+            "runs=1 | words_total=20 | edited=2 deleted=1 inserted=1 nudges=3 | edit_rate=20.0%"
+        ));
+        assert!(bundle.full_text.contains(
+            "model=small-q5_1 | rtf=0.62 | dtw_ratio=0.96 | timingSource={dtw=18, interpolated=2, segment=0}"
+        ));
+        assert!(!bundle.full_text.contains("proj-secret-title"));
     }
 }

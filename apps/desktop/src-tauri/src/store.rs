@@ -184,6 +184,78 @@ pub struct PreviewCountersSnapshot {
     pub config_error_count: u32,
 }
 
+/// Counts of timing sources produced during a caption run (zero transcript text).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CaptionTimingMix {
+    pub dtw: u64,
+    pub interpolated: u64,
+    pub segment: u64,
+}
+
+impl CaptionTimingMix {
+    pub fn total(&self) -> u64 {
+        self.dtw
+            .saturating_add(self.interpolated)
+            .saturating_add(self.segment)
+    }
+}
+
+/// Counts of user caption edits on a composition (no word text stored).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CaptionEditCounts {
+    pub words_edited: u64,
+    pub words_deleted: u64,
+    pub words_inserted: u64,
+    pub timing_nudges: u64,
+}
+
+/// Per-caption-run privacy-safe quality metrics stored locally (no text, no network).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CaptionRunMetric {
+    pub run_id: String,
+    pub model: String,
+    pub rtf: f64,
+    pub dtw_ratio: f64,
+    pub words_total: u64,
+    pub words_edited: u64,
+    pub words_deleted: u64,
+    pub words_inserted: u64,
+    pub timing_nudges: u64,
+    pub timing_mix: CaptionTimingMix,
+    pub ts: u64,
+}
+
+/// Aggregate local caption-quality metrics parsed from allowlisted settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CaptionQualitySummary {
+    pub runs_count: u64,
+    pub words_total: u64,
+    pub words_edited: u64,
+    pub words_deleted: u64,
+    pub words_inserted: u64,
+    pub timing_nudges: u64,
+    pub timing_mix: CaptionTimingMix,
+    pub last_model: Option<String>,
+    pub last_rtf: Option<f64>,
+    pub last_dtw_ratio: Option<f64>,
+    pub recent_runs: Vec<CaptionRunMetric>,
+}
+
+impl CaptionQualitySummary {
+    /// Edit rate = (words_edited + words_deleted + words_inserted) / words_total in [0, ∞).
+    pub fn edit_rate(&self) -> f64 {
+        if self.words_total == 0 {
+            0.0
+        } else {
+            let changed = self
+                .words_edited
+                .saturating_add(self.words_deleted)
+                .saturating_add(self.words_inserted);
+            changed as f64 / self.words_total as f64
+        }
+    }
+}
+
 fn unix_now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1172,6 +1244,20 @@ impl LocalStore {
             "preview_last_bridge_ready_ms",
             "preview_last_fallback_reason",
             "preview_last_yt_error_code",
+            "caption_runs_count",
+            "caption_words_total",
+            "caption_words_edited",
+            "caption_words_deleted",
+            "caption_words_inserted",
+            "caption_timing_nudges",
+            "caption_dtw_words",
+            "caption_interpolated_words",
+            "caption_segment_words",
+            "caption_last_model",
+            "caption_last_rtf",
+            "caption_last_dtw_ratio",
+            "caption_last_timing_mix",
+            "caption_recent_runs",
         ];
 
         let conn = self.lock_conn()?;
@@ -2092,6 +2178,181 @@ impl LocalStore {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
         })
+    }
+
+    fn get_u64_setting(&self, key: &str) -> Result<u64, StoreError> {
+        Ok(self
+            .get_setting(key)?
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0))
+    }
+
+    fn add_u64_setting(&self, key: &str, delta: i64) -> Result<u64, StoreError> {
+        let cur = self.get_u64_setting(key)?;
+        let next = if delta >= 0 {
+            cur.saturating_add(delta as u64)
+        } else {
+            cur.saturating_sub(delta.unsigned_abs())
+        };
+        self.set_setting(key, &next.to_string())?;
+        Ok(next)
+    }
+
+    /// Records a local caption transcription run's quality/performance metrics (no text, no network).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_caption_run_metric(
+        &self,
+        project_id: &str,
+        run_id: &str,
+        model: &str,
+        rtf: f64,
+        dtw_ratio: f64,
+        words_total: u64,
+        timing_mix: CaptionTimingMix,
+    ) -> Result<CaptionRunMetric, StoreError> {
+        let metric = CaptionRunMetric {
+            run_id: run_id.to_string(),
+            model: model.to_string(),
+            rtf: if rtf.is_finite() { rtf } else { 0.0 },
+            dtw_ratio: if dtw_ratio.is_finite() {
+                dtw_ratio
+            } else {
+                0.0
+            },
+            words_total,
+            words_edited: 0,
+            words_deleted: 0,
+            words_inserted: 0,
+            timing_nudges: 0,
+            timing_mix: timing_mix.clone(),
+            ts: unix_now_secs(),
+        };
+
+        self.add_u64_setting("caption_runs_count", 1)?;
+        self.add_u64_setting("caption_words_total", words_total as i64)?;
+        self.add_u64_setting("caption_dtw_words", timing_mix.dtw as i64)?;
+        self.add_u64_setting("caption_interpolated_words", timing_mix.interpolated as i64)?;
+        self.add_u64_setting("caption_segment_words", timing_mix.segment as i64)?;
+
+        self.set_setting("caption_last_model", model)?;
+        self.set_setting("caption_last_rtf", &format!("{:.3}", metric.rtf))?;
+        self.set_setting(
+            "caption_last_dtw_ratio",
+            &format!("{:.3}", metric.dtw_ratio),
+        )?;
+        self.set_setting(
+            "caption_last_timing_mix",
+            &format!(
+                "dtw={},interpolated={},segment={}",
+                timing_mix.dtw, timing_mix.interpolated, timing_mix.segment
+            ),
+        )?;
+
+        // Map project_id -> active run_id in non-allowlisted setting so edit diffs stay idempotent across saves
+        let proj_key = format!("caption_active_run:{}", project_id);
+        self.set_setting(&proj_key, run_id)?;
+        let edit_snap_key = format!("caption_run_edit_snap:{}", run_id);
+        self.set_setting(
+            &edit_snap_key,
+            &serde_json::to_string(&CaptionEditCounts::default()).unwrap_or_default(),
+        )?;
+
+        let mut runs: Vec<CaptionRunMetric> = self
+            .get_setting("caption_recent_runs")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        runs.retain(|r| r.run_id != run_id);
+        runs.insert(0, metric.clone());
+        runs.truncate(10);
+        if let Ok(json) = serde_json::to_string(&runs) {
+            self.set_setting("caption_recent_runs", &json)?;
+        }
+
+        Ok(metric)
+    }
+
+    /// Idempotently updates user caption edit counts for `project_id`'s latest run and aggregate counters.
+    pub fn update_caption_run_edits(
+        &self,
+        project_id: &str,
+        counts: CaptionEditCounts,
+    ) -> Result<(), StoreError> {
+        let proj_key = format!("caption_active_run:{}", project_id);
+        let Some(run_id) = self.get_setting(&proj_key)? else {
+            return Ok(());
+        };
+        let snap_key = format!("caption_run_edit_snap:{}", run_id);
+        let prev: CaptionEditCounts = self
+            .get_setting(&snap_key)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if prev == counts {
+            return Ok(());
+        }
+
+        let d_edited = counts.words_edited as i64 - prev.words_edited as i64;
+        let d_deleted = counts.words_deleted as i64 - prev.words_deleted as i64;
+        let d_inserted = counts.words_inserted as i64 - prev.words_inserted as i64;
+        let d_nudges = counts.timing_nudges as i64 - prev.timing_nudges as i64;
+
+        self.add_u64_setting("caption_words_edited", d_edited)?;
+        self.add_u64_setting("caption_words_deleted", d_deleted)?;
+        self.add_u64_setting("caption_words_inserted", d_inserted)?;
+        self.add_u64_setting("caption_timing_nudges", d_nudges)?;
+        self.set_setting(
+            &snap_key,
+            &serde_json::to_string(&counts).unwrap_or_default(),
+        )?;
+
+        let mut runs: Vec<CaptionRunMetric> = self
+            .get_setting("caption_recent_runs")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        if let Some(entry) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            entry.words_edited = counts.words_edited;
+            entry.words_deleted = counts.words_deleted;
+            entry.words_inserted = counts.words_inserted;
+            entry.timing_nudges = counts.timing_nudges;
+            if let Ok(json) = serde_json::to_string(&runs) {
+                self.set_setting("caption_recent_runs", &json)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads caption-quality aggregate summary from allowlisted settings map (for Diagnostik).
+    pub fn caption_summary_from_safe_settings(
+        safe_settings: &std::collections::BTreeMap<String, String>,
+    ) -> CaptionQualitySummary {
+        let parse_u64 = |k: &str| {
+            safe_settings
+                .get(k)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let parse_f64 = |k: &str| safe_settings.get(k).and_then(|v| v.parse::<f64>().ok());
+        let recent_runs = safe_settings
+            .get("caption_recent_runs")
+            .and_then(|raw| serde_json::from_str::<Vec<CaptionRunMetric>>(raw).ok())
+            .unwrap_or_default();
+
+        CaptionQualitySummary {
+            runs_count: parse_u64("caption_runs_count"),
+            words_total: parse_u64("caption_words_total"),
+            words_edited: parse_u64("caption_words_edited"),
+            words_deleted: parse_u64("caption_words_deleted"),
+            words_inserted: parse_u64("caption_words_inserted"),
+            timing_nudges: parse_u64("caption_timing_nudges"),
+            timing_mix: CaptionTimingMix {
+                dtw: parse_u64("caption_dtw_words"),
+                interpolated: parse_u64("caption_interpolated_words"),
+                segment: parse_u64("caption_segment_words"),
+            },
+            last_model: safe_settings.get("caption_last_model").cloned(),
+            last_rtf: parse_f64("caption_last_rtf"),
+            last_dtw_ratio: parse_f64("caption_last_dtw_ratio"),
+            recent_runs,
+        }
     }
 }
 
@@ -3240,5 +3501,69 @@ mod tests {
             safe.get("preview_last_fallback_reason").map(String::as_str),
             Some("bridge_timeout")
         );
+    }
+
+    #[test]
+    fn test_caption_quality_metrics_record_edits_and_allowlist() {
+        let (_dir, path) = temp_db();
+        let store = LocalStore::open(&path).unwrap();
+
+        let run = store
+            .record_caption_run_metric(
+                "proj-1",
+                "cap-job-1",
+                "small-q5_1",
+                0.58,
+                0.98,
+                40,
+                CaptionTimingMix {
+                    dtw: 39,
+                    interpolated: 1,
+                    segment: 0,
+                },
+            )
+            .unwrap();
+        assert_eq!(run.words_total, 40);
+
+        // Save edits twice: idempotent delta tracking avoids double-counting on autosave
+        store
+            .update_caption_run_edits(
+                "proj-1",
+                CaptionEditCounts {
+                    words_edited: 3,
+                    words_deleted: 1,
+                    words_inserted: 2,
+                    timing_nudges: 4,
+                },
+            )
+            .unwrap();
+        store
+            .update_caption_run_edits(
+                "proj-1",
+                CaptionEditCounts {
+                    words_edited: 3,
+                    words_deleted: 1,
+                    words_inserted: 2,
+                    timing_nudges: 4,
+                },
+            )
+            .unwrap();
+
+        let safe = store.export_safe_settings_allowlist().unwrap();
+        assert!(!safe.contains_key("caption_active_run:proj-1"));
+        assert!(!safe.contains_key("caption_run_edit_snap:cap-job-1"));
+
+        let summary = LocalStore::caption_summary_from_safe_settings(&safe);
+        assert_eq!(summary.runs_count, 1);
+        assert_eq!(summary.words_total, 40);
+        assert_eq!(summary.words_edited, 3);
+        assert_eq!(summary.words_deleted, 1);
+        assert_eq!(summary.words_inserted, 2);
+        assert_eq!(summary.timing_nudges, 4);
+        assert_eq!(summary.timing_mix.dtw, 39);
+        assert_eq!(summary.timing_mix.interpolated, 1);
+        assert_eq!(summary.last_model.as_deref(), Some("small-q5_1"));
+        // edit_rate = (3 + 1 + 2) / 40 = 0.15
+        assert!((summary.edit_rate() - 0.15).abs() < 1e-6);
     }
 }
