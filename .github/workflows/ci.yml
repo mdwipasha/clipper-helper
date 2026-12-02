@@ -164,6 +164,7 @@ jobs:
 
       - name: Report outdated Tauri packages/crates (non-failing)
         if: always()
+        continue-on-error: true
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path tauri-reports | Out-Null
@@ -181,7 +182,7 @@ jobs:
           if ($outdatedLines.Count -eq 0) {
             $md += "All installed Tauri packages and crates match latest upstream releases."
           } else {
-            $md += "Found $($outdatedLines.Count) outdated Tauri-family entry/entries (informational only — upgrades are manual in a dedicated PR):"
+            $md += "Found $($outdatedLines.Count) outdated Tauri-family entry/entries (informational only - upgrades are manual in a dedicated PR):"
             $md += ""
             foreach ($line in $outdatedLines) {
               $md += "- ``$($line.Trim() -replace '^\-\s*', '')``"
