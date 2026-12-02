@@ -520,7 +520,7 @@ create table stage_stats (                                      -- ETA calibrati
   work_units real, wall_ms integer, created_at integer
 );
 create table templates_local (id text primary key, remote_id text, name text, schema_version integer, body_json text, body_hash text, updated_at integer, dirty integer default 0);
-create table settings (key text primary key, value text);
+create table settings (key text primary key, value text);           -- includes allowlisted preview telemetry + privacy-safe caption quality counters (caption_runs_count, caption_words_{total,edited,deleted,inserted}, caption_timing_nudges, caption_recent_runs — zero caption text)
 create table components (
   component text not null,
   version text not null,
