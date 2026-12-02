@@ -1187,6 +1187,7 @@ fn captions_stage_meta(stage: CaptionsStageId) -> JobEventStage {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_captions_failed(
     tracker: &Arc<Mutex<JobEventTracker>>,
     job_id: &str,
@@ -3060,12 +3061,14 @@ mod tests {
         assert!(ws.join(&out1.transcript_rel_path).is_file());
 
         // Verify stages emitted in order
-        let logged = events_log.lock().unwrap();
-        assert!(logged.iter().any(|e| e.stage.id == "extract_audio"));
-        assert!(logged.iter().any(|e| e.stage.id == "transcribe"));
-        assert!(logged
-            .iter()
-            .any(|e| e.stage.id == "map" && e.state == "succeeded"));
+        {
+            let logged = events_log.lock().unwrap();
+            assert!(logged.iter().any(|e| e.stage.id == "extract_audio"));
+            assert!(logged.iter().any(|e| e.stage.id == "transcribe"));
+            assert!(logged
+                .iter()
+                .any(|e| e.stage.id == "map" && e.state == "succeeded"));
+        }
 
         // Second run with same WAV bytes hits transcript cache!
         let key2 = compute_captions_idempotency_key(&proj.id, "sig2", "small-q5_1", "id");

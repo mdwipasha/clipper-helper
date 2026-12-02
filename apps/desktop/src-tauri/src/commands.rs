@@ -2656,7 +2656,7 @@ pub async fn preview_captions_clip(
     }
 
     let seg_len = seg.out_ms.saturating_sub(seg.in_ms);
-    let win_len = seg_len.min(5_000).max(500);
+    let win_len = seg_len.clamp(500, 5_000);
     let req_out_start = start_output_ms
         .unwrap_or(0)
         .min(seg_len.saturating_sub(win_len));

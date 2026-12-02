@@ -633,6 +633,7 @@ pub fn resolve_export_preset(
 /// combining `-filter_complex` and `-af` on the same output stream.
 /// When `ass_burn` is `Some`, appends `,ass=filename='...':fontsdir='...'` AFTER
 /// `crop` + `scale` so the caption layer never shifts crop/scale coordinates.
+#[allow(clippy::too_many_arguments)]
 fn build_fill_filter_graph(
     source: &CompositionSource,
     segments: &[&TimelineSegment],
@@ -858,6 +859,7 @@ pub fn build_ffmpeg_args_with_limit(
 /// When `comp.captions.enabled && !comp.captions.words.is_empty()`:
 /// - Verifies `caption_burn_in` is provided and its font exists in `fonts_dir` (loud `MissingFont`).
 /// - Leaves all filter/crop/encode args identical when captions are disabled or words are empty.
+#[allow(clippy::too_many_arguments)]
 pub fn build_ffmpeg_args_with_captions(
     comp: &CompositionV1,
     encoder: VideoEncoder,
