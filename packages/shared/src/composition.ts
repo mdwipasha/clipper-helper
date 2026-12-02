@@ -25,6 +25,7 @@ export const CaptionEditSchema = z.object({
   t0: z.number().nonnegative().optional(),
   t1: z.number().nonnegative().optional(),
   deleted: z.boolean().optional(),
+  insertedAfter: z.string().optional(),
 });
 
 export type CaptionEdit = z.infer<typeof CaptionEditSchema>;
@@ -147,10 +148,31 @@ export const CompositionSchema = z.object({
 
 export type Composition = z.infer<typeof CompositionSchema>;
 
+export const TranscriptDiagnosticsSchema = z.object({
+  totalTextTokens: z.number().int().nonnegative(),
+  dtwValidTokens: z.number().int().nonnegative(),
+  dtwRatio: z.number().min(0).max(1),
+  dtwSelfCheckPassed: z.boolean(),
+  blocklistRemoved: z.number().int().nonnegative(),
+  loopsCollapsed: z.number().int().nonnegative(),
+  measuredRtf: z.number().nonnegative(),
+  downgradeSuggested: z.boolean(),
+});
+
+export type TranscriptDiagnostics = z.infer<typeof TranscriptDiagnosticsSchema>;
+
 export const SourceTranscriptSchema = z.object({
+  schemaVersion: z.number().int().positive().optional(),
+  projectId: z.string().optional(),
   sourceId: z.string(),
+  model: z.string().optional(),
+  language: z.string().optional(),
+  dtwPreset: z.string().nullable().optional(),
+  cacheKey: z.string().optional(),
   coverage: z.array(z.tuple([z.number().nonnegative(), z.number().nonnegative()])),
   words: z.array(CaptionWordSchema),
+  diagnostics: TranscriptDiagnosticsSchema.optional(),
+  createdAt: z.number().nonnegative().optional(),
 });
 
 export type SourceTranscript = z.infer<typeof SourceTranscriptSchema>;
