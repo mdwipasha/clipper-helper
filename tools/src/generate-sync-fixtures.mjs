@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global process, console */
 /**
  * tools/src/generate-sync-fixtures.mjs
  *
