@@ -22,6 +22,7 @@ pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
 
 pub const JOB_KIND_GENERATE: &str = "generate";
 pub const JOB_KIND_EXPORT: &str = "export";
+pub const JOB_KIND_CAPTIONS: &str = "captions";
 
 /// Generate pipeline stage IDs per `PROGRESS_AND_ETA §2.1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -113,6 +114,60 @@ pub fn export_stage_index_and_count(stage: ExportStageId) -> (u32, u32) {
         ExportStageId::Render => (0, 3),
         ExportStageId::Verify => (1, 3),
         ExportStageId::Finalize => (2, 3),
+    }
+}
+
+/// Captions pipeline stage IDs per `PROGRESS_AND_ETA §2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionsStageId {
+    ExtractAudio,
+    Transcribe,
+    Map,
+}
+
+impl CaptionsStageId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CaptionsStageId::ExtractAudio => "extract_audio",
+            CaptionsStageId::Transcribe => "transcribe",
+            CaptionsStageId::Map => "map",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            CaptionsStageId::ExtractAudio => "job.stage.extractAudio",
+            CaptionsStageId::Transcribe => "job.stage.transcribe",
+            CaptionsStageId::Map => "job.stage.map",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            CaptionsStageId::ExtractAudio => "media_seconds",
+            CaptionsStageId::Transcribe => "audio_seconds",
+            CaptionsStageId::Map => "words",
+        }
+    }
+}
+
+/// Computes overall percent for captions: ExtractAudio 0–10%, Transcribe 10–95%, Map 95–100%.
+pub fn compute_captions_overall_percent(stage: CaptionsStageId, stage_fraction: f64) -> f64 {
+    let f = stage_fraction.clamp(0.0, 1.0);
+    let pct = match stage {
+        CaptionsStageId::ExtractAudio => 10.0 * f,
+        CaptionsStageId::Transcribe => 10.0 + 85.0 * f,
+        CaptionsStageId::Map => 95.0 + 5.0 * f,
+    };
+    pct.clamp(0.0, 100.0)
+}
+
+pub fn captions_stage_index_and_count(stage: CaptionsStageId) -> (u32, u32) {
+    match stage {
+        CaptionsStageId::ExtractAudio => (0, 3),
+        CaptionsStageId::Transcribe => (1, 3),
+        CaptionsStageId::Map => (2, 3),
     }
 }
 
@@ -239,6 +294,22 @@ pub fn compute_generate_idempotency_key(
 pub fn compute_export_idempotency_key(project_id: &str, composition_hash: &str) -> String {
     let mut hasher = Sha256::new();
     let input = format!("export|{}|{}", project_id, composition_hash);
+    hasher.update(input.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Compute stable captions idempotency key from `(project_id, timeline_signature, model, language)`.
+pub fn compute_captions_idempotency_key(
+    project_id: &str,
+    timeline_signature: &str,
+    model: &str,
+    language: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    let input = format!(
+        "captions|{}|{}|{}|{}",
+        project_id, timeline_signature, model, language
+    );
     hasher.update(input.as_bytes());
     hex::encode(hasher.finalize())
 }
@@ -485,6 +556,7 @@ pub enum StartJobDisposition {
 struct CoordinatorInner {
     active_generate: Option<ActiveJobEntry>,
     active_export: Option<ActiveJobEntry>,
+    active_captions: Option<ActiveJobEntry>,
 }
 
 /// Thread-safe coordinator guaranteeing single-generate concurrency, idempotency, cancellation,
@@ -743,6 +815,58 @@ impl JobCoordinator {
         Ok((retried, token))
     }
 
+    /// Attempts to start a `captions` job for `(project_id, idempotency_key)`.
+    ///
+    /// Runs in its own independent slot so captioning never blocks editing or export recovery.
+    pub fn begin_captions(
+        &self,
+        store: &LocalStore,
+        project_id: &str,
+        idempotency_key: &str,
+    ) -> Result<StartJobDisposition, JobError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| StoreError::Internal("JobCoordinator mutex poisoned".to_string()))?;
+        let repo = JobRepo::new(store);
+
+        if let Some(active) = guard.active_captions.as_ref() {
+            if active.idempotency_key == idempotency_key {
+                if let Some(existing) = repo.get(&active.job_id)? {
+                    return Ok(StartJobDisposition::ReusedExisting { job: existing });
+                }
+            }
+            return Err(JobError::Busy {
+                active_job_id: active.job_id.clone(),
+            });
+        }
+
+        if let Some(db_active) = repo.find_active_by_kind(JOB_KIND_CAPTIONS)? {
+            if db_active.idempotency_key.as_deref() == Some(idempotency_key) {
+                return Ok(StartJobDisposition::ReusedExisting { job: db_active });
+            }
+            return Err(JobError::Busy {
+                active_job_id: db_active.id,
+            });
+        }
+
+        let job = repo.create_queued(
+            project_id,
+            JOB_KIND_CAPTIONS,
+            CaptionsStageId::ExtractAudio.as_str(),
+            Some(idempotency_key),
+        )?;
+        let token = CancellationToken::new();
+        guard.active_captions = Some(ActiveJobEntry {
+            job_id: job.id.clone(),
+            kind: JOB_KIND_CAPTIONS.to_string(),
+            idempotency_key: idempotency_key.to_string(),
+            cancel_token: token.clone(),
+        });
+
+        Ok(StartJobDisposition::Started { job, token })
+    }
+
     /// Triggers cancellation on an active job's `CancellationToken` (and marks queued jobs cancelled).
     pub fn cancel_job(
         &self,
@@ -775,6 +899,16 @@ impl JobCoordinator {
             }
         }
 
+        if let Some(active) = guard.active_captions.as_ref() {
+            if active.job_id == job_id {
+                active.cancel_token.cancel();
+                let _ = JobRepo::new(store).mark_cancelled(job_id, "cancelled", None);
+                cleanup_job_temp_dir(ws_root, job_id);
+                guard.active_captions = None;
+                return Ok(true);
+            }
+        }
+
         let repo = JobRepo::new(store);
         if let Some(row) = repo.get(job_id)? {
             if matches!(row.status.as_str(), "queued" | "running") {
@@ -801,6 +935,12 @@ impl JobCoordinator {
             if let Some(active) = guard.active_export.as_ref() {
                 if active.job_id == job_id {
                     guard.active_export = None;
+                    return;
+                }
+            }
+            if let Some(active) = guard.active_captions.as_ref() {
+                if active.job_id == job_id {
+                    guard.active_captions = None;
                 }
             }
         }
@@ -811,6 +951,7 @@ impl JobCoordinator {
             g.active_generate
                 .as_ref()
                 .or(g.active_export.as_ref())
+                .or(g.active_captions.as_ref())
                 .map(|a| a.job_id.clone())
         })
     }
@@ -820,6 +961,13 @@ impl JobCoordinator {
             .lock()
             .ok()
             .and_then(|g| g.active_export.as_ref().map(|a| a.job_id.clone()))
+    }
+
+    pub fn active_captions_job_id(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.active_captions.as_ref().map(|a| a.job_id.clone()))
     }
 }
 

@@ -2410,6 +2410,161 @@ pub fn list_export_jobs(
     Ok(all.into_iter().filter(|j| j.kind == "export").collect())
 }
 
+/// Estimates pre-start caption transcription ETA range for the saved composition's timeline.
+#[tauri::command]
+#[specta::specta]
+pub fn estimate_captions_eta(
+    app: tauri::AppHandle,
+    project_id: String,
+    clip_duration_secs: Option<f64>,
+) -> Result<crate::captions::CaptionsEtaPreview, AppCommandError> {
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let hw_profile = hardware::probe_hardware_profile();
+    let device_profile = hw_profile.device_profile_key();
+    let speech_state =
+        crate::speech::resolve_speech_model_state(&store, hw_profile.ram_bytes_u64()).map_err(
+            |e| {
+                let msg = security::redact_sensitive_text(&e.to_string());
+                AppCommandError::simple("E_UNKNOWN", msg.clone(), msg)
+            },
+        )?;
+
+    let audio_secs = if let Some(explicit) = clip_duration_secs {
+        explicit.max(1.0)
+    } else if let Ok(Some(proj)) = ProjectRepo::new(&store).get(&project_id) {
+        if let Ok(comp_json) = load_project_composition_string(&ws_root, &store, &proj) {
+            if let Ok(comp) = serde_json::from_str::<CompositionV1>(&comp_json) {
+                let total_ms: u64 = comp
+                    .timeline
+                    .iter()
+                    .map(|s| s.out_ms.saturating_sub(s.in_ms) as u64)
+                    .sum();
+                (total_ms as f64 / 1000.0).max(1.0)
+            } else {
+                30.0
+            }
+        } else {
+            30.0
+        }
+    } else {
+        30.0
+    };
+
+    Ok(crate::captions::estimate_captions_pre_start_eta(
+        &store,
+        &device_profile,
+        speech_state.active_model,
+        audio_secs,
+    ))
+}
+
+/// Starts (or idempotently reuses) the local whisper.cpp captions pipeline job for `project_id`.
+#[tauri::command]
+#[specta::specta]
+pub fn start_captions_job(
+    app: tauri::AppHandle,
+    project_id: String,
+    language: Option<String>,
+) -> Result<JobRecord, AppCommandError> {
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let coordinator = app
+        .try_state::<JobCoordinator>()
+        .map(|s| (*s).clone())
+        .unwrap_or_default();
+
+    let project = ProjectRepo::new(&store)
+        .get(&project_id)
+        .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?
+        .ok_or_else(|| {
+            AppCommandError::simple(
+                "E_UNKNOWN",
+                "Proyek tidak ditemukan.".to_string(),
+                "Project not found for start_captions_job".to_string(),
+            )
+        })?;
+
+    let comp_json = load_project_composition_string(&ws_root, &store, &project)?;
+    let mut composition: CompositionV1 = serde_json::from_str(&comp_json).map_err(|e| {
+        AppCommandError::simple(
+            "E_TRANSCRIBE_FAILED",
+            "Komposisi tidak valid.".to_string(),
+            format!("Failed to parse composition: {}", e),
+        )
+    })?;
+    if let Some(ref lang) = language {
+        composition.captions.language =
+            crate::captions::normalize_whisper_language(lang).to_string();
+    }
+
+    let hw_profile = hardware::probe_hardware_profile();
+    let device_profile = hw_profile.device_profile_key();
+    let speech_state =
+        crate::speech::resolve_speech_model_state(&store, hw_profile.ram_bytes_u64()).map_err(
+            |e| {
+                let msg = security::redact_sensitive_text(&e.to_string());
+                AppCommandError::simple("E_UNKNOWN", msg.clone(), msg)
+            },
+        )?;
+
+    let timeline_sig = crate::captions::compute_timeline_signature(&composition);
+    let idempotency_key = crate::jobs::compute_captions_idempotency_key(
+        &project.id,
+        &timeline_sig,
+        speech_state.active_model.as_str(),
+        &composition.captions.language,
+    );
+
+    let disposition = coordinator
+        .begin_captions(&store, &project.id, &idempotency_key)
+        .map_err(|e| {
+            let msg = security::redact_sensitive_text(&e.to_string());
+            AppCommandError::simple(e.error_code(), msg.clone(), msg)
+        })?;
+
+    match disposition {
+        StartJobDisposition::ReusedExisting { job } => Ok(job),
+        StartJobDisposition::Started { job, token } => {
+            let app_handle = app.clone();
+            let job_clone = job.clone();
+            tauri::async_runtime::spawn(async move {
+                let sink: Arc<dyn Fn(JobEventPayload) + Send + Sync> = Arc::new(move |payload| {
+                    let _ = payload.emit(&app_handle);
+                });
+                let _ = crate::captions::execute_captions_job(crate::captions::CaptionsRunParams {
+                    ws_root,
+                    store,
+                    coordinator,
+                    job: job_clone,
+                    project,
+                    composition,
+                    hw_profile,
+                    device_profile,
+                    cancel_token: token,
+                    event_sink: sink,
+                    extra_sidecar_env: Vec::new(),
+                    stall_timeout_override: None,
+                })
+                .await;
+            });
+            Ok(job)
+        }
+    }
+}
+
+/// Loads the latest cached `SourceTranscript` (SOURCE-timeline words + coverage) for `project_id`.
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_transcript(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> Result<Option<crate::captions::SourceTranscript>, AppCommandError> {
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    crate::captions::load_project_transcript(&ws_root, &store, &project_id).map_err(|e| {
+        let msg = security::redact_sensitive_text(&e.to_string());
+        AppCommandError::simple(e.error_code(), msg.clone(), msg)
+    })
+}
+
 /// Metadata and validated workspace-relative playable paths returned to Editor v1.
 /// Never exposes arbitrary/unvalidated OS paths or accepts raw paths from the frontend.
 #[derive(Serialize, Deserialize, Type, Debug, Clone)]
@@ -2617,7 +2772,7 @@ fn save_composition_inner(
             )
         })?;
 
-    let (parsed_new, canonical_json, comp_hash) =
+    let (mut parsed_new, mut canonical_json, mut comp_hash) =
         parse_and_validate_composition_for_save(&existing.id, composition_json, max_clip_seconds)
             .map_err(|e| {
             let code = e.code();
@@ -2659,6 +2814,26 @@ fn save_composition_inner(
                 )
             })?;
         }
+    }
+
+    // Authoritative derivation of captions.words & stale/ready status when a transcript artifact exists.
+    if let Ok(Some(ref transcript)) =
+        crate::captions::load_project_transcript(ws_root, store, &existing.id)
+    {
+        crate::composition::sync_composition_captions_from_transcript(
+            &mut parsed_new,
+            Some(transcript),
+        );
+        let (re_json, re_hash) =
+            crate::composition::canonicalize_and_hash(&parsed_new).map_err(|e| {
+                AppCommandError::simple(
+                    "E_TEMPLATE_INVALID",
+                    "Gagal menyinkronkan data caption pada komposisi.".to_string(),
+                    e.to_string(),
+                )
+            })?;
+        canonical_json = re_json;
+        comp_hash = re_hash;
     }
 
     write_project_composition_file(ws_root, &existing.id, &canonical_json).map_err(|e| {

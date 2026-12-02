@@ -1967,6 +1967,44 @@ impl<'a> ArtifactRepo<'a> {
         }
     }
 
+    pub fn get_latest_by_project_and_kind(
+        &self,
+        project_id: &str,
+        kind: &str,
+    ) -> Result<Option<ArtifactRecord>, StoreError> {
+        let conn = self.store.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, kind, cache_key, path, size_bytes, sha256, created_at, last_used_at, pinned
+             FROM artifacts
+             WHERE project_id = ?1 AND kind = ?2
+             ORDER BY last_used_at DESC, created_at DESC
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(params![project_id, kind], |r| {
+            let sz: i64 = r.get::<_, Option<i64>>(5)?.unwrap_or(0);
+            let created: i64 = r.get(7)?;
+            let used: i64 = r.get::<_, Option<i64>>(8)?.unwrap_or(created);
+            let pinned: i64 = r.get(9)?;
+            Ok(ArtifactRecord {
+                id: r.get(0)?,
+                project_id: r.get(1)?,
+                kind: r.get(2)?,
+                cache_key: r.get(3)?,
+                path: r.get(4)?,
+                size_bytes: sz.max(0) as f64,
+                sha256: r.get(6)?,
+                created_at: created.max(0) as f64,
+                last_used_at: used.max(0) as f64,
+                pinned: pinned != 0,
+            })
+        })?;
+        match rows.next() {
+            Some(Ok(a)) => Ok(Some(a)),
+            Some(Err(e)) => Err(StoreError::from(e)),
+            None => Ok(None),
+        }
+    }
+
     /// Removes artifact rows for `project_id` and returns relative file paths that are safe
     /// to delete from disk (i.e. not still referenced by any other project's composition).
     pub fn delete_for_project_and_collect_unreferenced_paths(

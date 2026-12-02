@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod capabilities;
+pub mod captions;
 pub mod commands;
 pub mod composition;
 pub mod crash;
@@ -110,6 +111,9 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::play_exported_file,
             commands::get_export_output_dir,
             commands::list_export_jobs,
+            commands::estimate_captions_eta,
+            commands::start_captions_job,
+            commands::get_project_transcript,
             dev_commands::dev_get_system_info,
             dev_commands::dev_reset_workspace,
             dev_commands::dev_run_fake_sidecar,
@@ -186,6 +190,9 @@ pub fn export_typescript_bindings() -> Result<(), String> {
             commands::play_exported_file,
             commands::get_export_output_dir,
             commands::list_export_jobs,
+            commands::estimate_captions_eta,
+            commands::start_captions_job,
+            commands::get_project_transcript,
         ]);
     let bindings_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/bindings.ts");
@@ -282,6 +289,9 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::play_exported_file,
             commands::get_export_output_dir,
             commands::list_export_jobs,
+            commands::estimate_captions_eta,
+            commands::start_captions_job,
+            commands::get_project_transcript,
         ])
 }
 
