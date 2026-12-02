@@ -345,7 +345,10 @@ fn handle_ffmpeg_extract_audio(args: &[String]) {
         eprintln!("ffmpeg: error decoding audio stream");
         std::process::exit(1);
     }
-    let out_path = args.last().cloned().unwrap_or_else(|| "seg_0.wav".to_string());
+    let out_path = args
+        .last()
+        .cloned()
+        .unwrap_or_else(|| "seg_0.wav".to_string());
     let mut out = std::io::stdout().lock();
     for us in [4_000_000u64, 12_000_000] {
         let _ = writeln!(out, "out_time_us={}", us);
