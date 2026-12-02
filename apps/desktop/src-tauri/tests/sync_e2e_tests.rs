@@ -827,23 +827,48 @@ fn ffprobe_video_frame_count_and_durations(
     (frames, v_dur, a_dur, channels)
 }
 
-fn ssim_two_frames(ffmpeg_exe: &Path, img_a: &Path, img_b: &Path) -> f64 {
+fn ssim_source_frame_vs_export(
+    ffmpeg_exe: &Path,
+    exported_path: &Path,
+    source_path: &Path,
+    seek_secs: f64,
+    crop_scale_vf: &str,
+) -> f64 {
+    // Compare YUV420p frames directly in a single filter_complex so software encoders
+    // (e.g. h264_mf on GPU-less CI VMs) that leave VUI color_space=unknown do not
+    // trigger a spurious bt601-vs-bt709 YUV->RGB conversion mismatch via PNG.
+    let pre_seek = (seek_secs - 1.0).max(0.0);
+    let trim_start = (seek_secs - pre_seek).max(0.0);
+    let pre_seek_str = format!("{:.4}", pre_seek);
+    let filter_complex = format!(
+        "[0:v]trim=end_frame=1,setpts=PTS-STARTPTS,format=yuv420p[exp];\
+         [1:v]trim=start={trim_start:.4},setpts=PTS-STARTPTS,trim=end_frame=1,{crop_scale_vf},setsar=1,setpts=PTS-STARTPTS,format=yuv420p[ref];\
+         [ref][exp]ssim"
+    );
     let out = Command::new(ffmpeg_exe)
         .args([
             "-hide_banner",
             "-i",
-            &img_a.to_string_lossy(),
+            &exported_path.to_string_lossy(),
+            "-ss",
+            &pre_seek_str,
             "-i",
-            &img_b.to_string_lossy(),
-            "-lavfi",
-            "ssim",
+            &source_path.to_string_lossy(),
+            "-filter_complex",
+            &filter_complex,
+            "-frames:v",
+            "1",
             "-f",
             "null",
             "-",
         ])
         .output()
         .expect("ffmpeg ssim");
-    assert!(out.status.success(), "ssim failed");
+    assert!(
+        out.status.success(),
+        "ssim failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     for tok in stderr.split_whitespace() {
         if let Some(val) = tok.strip_prefix("All:") {
@@ -874,7 +899,7 @@ async fn test_sync_1_trim_fill_av_alignment_5_in_points() {
     let mut best_frame0_ssims: Vec<f64> = Vec::new();
 
     for (idx, &(in_ms, out_ms)) in cases.iter().enumerate() {
-        let (tmp, ws, store, proj, comp, coordinator, hw) = setup_real_ffmpeg_workspace(
+        let (_tmp, ws, store, proj, comp, coordinator, hw) = setup_real_ffmpeg_workspace(
             "m18_s1_",
             fx,
             &fx.avsync_path,
@@ -940,17 +965,6 @@ async fn test_sync_1_trim_fill_av_alignment_5_in_points() {
         );
 
         // Verify exported frame 0 matches source cropped at In (±1 frame = ±33.3ms)
-        let exp0 = tmp.path().join("exp0.png");
-        run_ffmpeg_sync(
-            &fx.ffmpeg_exe,
-            &[
-                "-i",
-                &exported.to_string_lossy(),
-                "-frames:v",
-                "1",
-                &exp0.to_string_lossy(),
-            ],
-        );
         let pc = crop_rect_to_pixels(&compute_centered_portrait_crop(1920, 1080), 1920, 1080);
         let ref_vf = format!(
             "crop={}:{}:{}:{},scale=1080:1920:flags=lanczos",
@@ -958,24 +972,14 @@ async fn test_sync_1_trim_fill_av_alignment_5_in_points() {
         );
         let mut max_ssim = 0.0f64;
         for delta_ms in [-33i64, 0, 33] {
-            let t_ms = (in_ms as i64 + delta_ms).max(0);
-            let ref_png = tmp.path().join(format!("ref_{}.png", delta_ms));
-            let ss_str = format!("{:.3}", t_ms as f64 / 1000.0);
-            run_ffmpeg_sync(
+            let seek_s = (in_ms as i64 + delta_ms).max(0) as f64 / 1000.0;
+            max_ssim = max_ssim.max(ssim_source_frame_vs_export(
                 &fx.ffmpeg_exe,
-                &[
-                    "-ss",
-                    &ss_str,
-                    "-i",
-                    &fx.avsync_path.to_string_lossy(),
-                    "-vf",
-                    &ref_vf,
-                    "-frames:v",
-                    "1",
-                    &ref_png.to_string_lossy(),
-                ],
-            );
-            max_ssim = max_ssim.max(ssim_two_frames(&fx.ffmpeg_exe, &ref_png, &exp0));
+                &exported,
+                &fx.avsync_path,
+                seek_s,
+                &ref_vf,
+            ));
         }
         assert!(
             max_ssim >= 0.90,
@@ -1413,7 +1417,7 @@ async fn test_sync_5_crop_parity_ssim_and_fixture_d_resolutions() {
 
     let mut min_ssim = 1.0f64;
     for (name, rect) in crops {
-        let (tmp, ws, store, proj, mut comp, coordinator, hw) = setup_real_ffmpeg_workspace(
+        let (_tmp, ws, store, proj, mut comp, coordinator, hw) = setup_real_ffmpeg_workspace(
             "m18_s5_",
             fx,
             &fx.avsync_path,
@@ -1436,38 +1440,13 @@ async fn test_sync_5_crop_parity_ssim_and_fixture_d_resolutions() {
         )
         .await;
 
-        let exp_png = tmp.path().join("exp.png");
-        let ref_png = tmp.path().join("ref.png");
-        run_ffmpeg_sync(
-            &fx.ffmpeg_exe,
-            &[
-                "-i",
-                &exported.to_string_lossy(),
-                "-frames:v",
-                "1",
-                &exp_png.to_string_lossy(),
-            ],
-        );
         let pc = crop_rect_to_pixels(rect, 1920, 1080);
         let ref_vf = format!(
             "crop={}:{}:{}:{},scale=1080:1920:flags=lanczos",
             pc.w, pc.h, pc.x, pc.y
         );
-        run_ffmpeg_sync(
-            &fx.ffmpeg_exe,
-            &[
-                "-ss",
-                "2.300",
-                "-i",
-                &fx.avsync_path.to_string_lossy(),
-                "-vf",
-                &ref_vf,
-                "-frames:v",
-                "1",
-                &ref_png.to_string_lossy(),
-            ],
-        );
-        let ssim = ssim_two_frames(&fx.ffmpeg_exe, &ref_png, &exp_png);
+        let ssim =
+            ssim_source_frame_vs_export(&fx.ffmpeg_exe, &exported, &fx.avsync_path, 2.300, &ref_vf);
         assert!(ssim >= 0.95, "Crop '{}' SSIM {:.4} < 0.95", name, ssim);
         min_ssim = min_ssim.min(ssim);
     }
