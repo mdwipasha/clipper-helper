@@ -96,9 +96,33 @@ licenses/
 - **Model Weights Notice:** The Whisper model weights distributed by OpenAI are licensed under the MIT License ([OpenAI Whisper](https://github.com/openai/whisper)).
 
 ### 3.5 Typography & Caption Fonts
-- **Fonts:** Montserrat (`Montserrat-Bold.ttf`), Poppins (`Poppins-Bold.ttf`), Inter (`Inter-Bold.ttf`), Anton (`Anton-Regular.ttf`), bundled under `apps/desktop/src-tauri/resources/fonts/` (with `OFL.txt` and `SHA256SUMS.txt`).
-- **License:** SIL Open Font License 1.1 (OFL-1.1).
-- **Restrictions:** Font software is not sold by itself; reserved font names are preserved. Bundled pure-typography TTF files omit color emoji bitmap tables; MVP captions strip emoji before ASS rendering.
+Bundled under `apps/desktop/src-tauri/resources/fonts/` alongside `SHA256SUMS.txt` and per-family SIL Open Font License 1.1 (`OFL-1.1`) files:
+
+#### 3.5.1 Montserrat
+- **Font File:** `Montserrat-Bold.ttf` (`SHA-256: 0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7`)
+- **Version:** `Version 9.000`
+- **Copyright:** Copyright 2011 The Montserrat Project Authors ([https://github.com/JulietaUla/Montserrat](https://github.com/JulietaUla/Montserrat)).
+- **License:** SIL Open Font License 1.1 (`Montserrat-OFL.txt`). Reserved Font Name: `Montserrat`.
+
+#### 3.5.2 Poppins
+- **Font File:** `Poppins-Bold.ttf` (`SHA-256: 983676516167748b74de6f4771fb384c664fd913acb8b471122ecacf5da5ea6c`)
+- **Version:** `4.004`
+- **Copyright:** Copyright 2020 The Poppins Project Authors ([https://github.com/itfoundry/Poppins](https://github.com/itfoundry/Poppins)).
+- **License:** SIL Open Font License 1.1 (`Poppins-OFL.txt`). Reserved Font Name: `Poppins`.
+
+#### 3.5.3 Inter
+- **Font File:** `Inter-Bold.ttf` (`SHA-256: 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031`)
+- **Version:** `Version 4.001;git-66647c0bb`
+- **Copyright:** Copyright 2016 The Inter Project Authors ([https://github.com/rsms/inter](https://github.com/rsms/inter)).
+- **License:** SIL Open Font License 1.1 (`Inter-OFL.txt`). Reserved Font Name: `Inter`.
+
+#### 3.5.4 Anton
+- **Font File:** `Anton-Regular.ttf` (`SHA-256: a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab`)
+- **Version:** `Version 2.116; ttfautohint (v1.8.3)`
+- **Copyright:** Copyright 2020 The Anton Project Authors ([https://github.com/googlefonts/AntonFont](https://github.com/googlefonts/AntonFont)).
+- **License:** SIL Open Font License 1.1 (`Anton-OFL.txt`). Reserved Font Name: `Anton`.
+
+- **Font Licensing Restrictions & Emoji Policy:** Font software is never sold by itself; reserved font names are preserved per OFL-1.1. Bundled pure-typography TTF files omit color emoji bitmap tables; MVP captions strip emoji before ASS rendering.
 
 ### 3.6 Rust & Node.js Ecosystem Libraries
 Clipper Helper incorporates open-source libraries from the Rust crate ecosystem (e.g., Tauri, Tokio, Serde, Specta, Tracing, Rusqlite) and npm ecosystem (e.g., React, TailwindCSS, Zustand, TanStack Query). All such dependencies are licensed under permissive open-source licenses (MIT, Apache-2.0, or BSD). Full automated manifests are generated during CI build using `cargo-about` and `license-checker`.

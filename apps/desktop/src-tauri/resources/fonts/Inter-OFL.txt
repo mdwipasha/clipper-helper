@@ -1,11 +1,12 @@
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Reserved Font Name: Inter
+Family: Inter
+File: Inter-Bold.ttf
+Version: Version 4.001;git-66647c0bb
+Source URL: https://github.com/rsms/inter
+SHA-256 (Inter-Bold.ttf): 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031
 
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-Applies to bundled caption fonts distributed in ClipperHelper:
-- Montserrat-Bold.ttf (Montserrat Project Authors)
-- Poppins-Bold.ttf (Indian Type Foundry / Jonny Pinhorn)
-- Inter-Bold.ttf (The Inter Project Authors / Rasmus Andersson)
-- Anton-Regular.ttf (Vernon Adams)
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 
 PREAMBLE
 The goals of the Open Font License (OFL) are to stimulate worldwide

@@ -1778,4 +1778,59 @@ mod tests {
         ));
         assert!(plan_cap.video_filter_graph.contains(":fontsdir='"));
     }
+
+    #[test]
+    fn test_bundled_font_licenses_and_sha256_manifest() {
+        use sha2::{Digest, Sha256};
+
+        let fonts_dir = resolve_bundled_fonts_dir(None).expect("bundled fonts dir must resolve");
+        let manifest_path = fonts_dir.join("SHA256SUMS.txt");
+        let manifest =
+            std::fs::read_to_string(&manifest_path).expect("read resources/fonts/SHA256SUMS.txt");
+
+        let mut expected = std::collections::HashMap::new();
+        for line in manifest.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let mut parts = line.split_whitespace();
+            let digest = parts.next().expect("sha256 hex");
+            let name = parts.next().expect("filename");
+            assert_eq!(digest.len(), 64, "invalid digest length for {}", name);
+            expected.insert(name.to_string(), digest.to_string());
+        }
+
+        let required = [
+            ("Montserrat-Bold.ttf", "Montserrat-OFL.txt"),
+            ("Poppins-Bold.ttf", "Poppins-OFL.txt"),
+            ("Inter-Bold.ttf", "Inter-OFL.txt"),
+            ("Anton-Regular.ttf", "Anton-OFL.txt"),
+        ];
+        assert_eq!(expected.len(), required.len() * 2);
+
+        for (font_file, lic_file) in required {
+            let font_bytes =
+                std::fs::read(fonts_dir.join(font_file)).expect("read bundled font file");
+            let font_sha = hex::encode(Sha256::digest(&font_bytes));
+            assert_eq!(
+                expected.get(font_file).map(String::as_str),
+                Some(font_sha.as_str()),
+                "SHA-256 mismatch for {}",
+                font_file
+            );
+
+            let lic_bytes =
+                std::fs::read(fonts_dir.join(lic_file)).expect("read per-family OFL file");
+            let lic_sha = hex::encode(Sha256::digest(&lic_bytes));
+            assert_eq!(
+                expected.get(lic_file).map(String::as_str),
+                Some(lic_sha.as_str()),
+                "SHA-256 mismatch for {}",
+                lic_file
+            );
+
+            let lic_str = String::from_utf8_lossy(&lic_bytes);
+            assert!(lic_str.contains("SIL OPEN FONT LICENSE Version 1.1"));
+            assert!(lic_str.contains(&font_sha));
+            assert!(lic_str.contains("Source URL: https://"));
+            assert!(lic_str.contains("Version:"));
+        }
+    }
 }

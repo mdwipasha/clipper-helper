@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -459,6 +460,93 @@ describe('Security Baseline Guard', () => {
       for (const { name, re } of forbiddenBindingPatterns) {
         expect(content, `${rel} matched forbidden literal port binding (${name})`).not.toMatch(re);
       }
+    }
+  });
+
+  it('verifies bundled OFL font SHA-256 checksums, per-family licenses, and THIRD_PARTY_NOTICES entries', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const fontsDir = path.join(repoRoot, 'apps/desktop/src-tauri/resources/fonts');
+    const sumsPath = path.join(fontsDir, 'SHA256SUMS.txt');
+    const noticesPath = path.join(repoRoot, 'THIRD_PARTY_NOTICES.md');
+
+    expect(fs.existsSync(sumsPath), 'SHA256SUMS.txt must exist').toBe(true);
+    expect(fs.existsSync(noticesPath), 'THIRD_PARTY_NOTICES.md must exist').toBe(true);
+
+    const notices = fs.readFileSync(noticesPath, 'utf8');
+    const sumLines = fs
+      .readFileSync(sumsPath, 'utf8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const sumMap = new Map<string, string>();
+    for (const line of sumLines) {
+      const m = line.match(/^([0-9a-f]{64})\s+(.+)$/);
+      expect(m, `Invalid SHA256SUMS line: ${line}`).toBeTruthy();
+      sumMap.set(m![2]!, m![1]!);
+    }
+
+    const families = [
+      {
+        family: 'Montserrat',
+        fontFile: 'Montserrat-Bold.ttf',
+        licenseFile: 'Montserrat-OFL.txt',
+        copyrightSnippet: 'Copyright 2011 The Montserrat Project Authors',
+        sourceUrl: 'https://github.com/JulietaUla/Montserrat',
+        version: 'Version 9.000',
+      },
+      {
+        family: 'Poppins',
+        fontFile: 'Poppins-Bold.ttf',
+        licenseFile: 'Poppins-OFL.txt',
+        copyrightSnippet: 'Copyright 2020 The Poppins Project Authors',
+        sourceUrl: 'https://github.com/itfoundry/Poppins',
+        version: '4.004',
+      },
+      {
+        family: 'Inter',
+        fontFile: 'Inter-Bold.ttf',
+        licenseFile: 'Inter-OFL.txt',
+        copyrightSnippet: 'Copyright 2016 The Inter Project Authors',
+        sourceUrl: 'https://github.com/rsms/inter',
+        version: 'Version 4.001;git-66647c0bb',
+      },
+      {
+        family: 'Anton',
+        fontFile: 'Anton-Regular.ttf',
+        licenseFile: 'Anton-OFL.txt',
+        copyrightSnippet: 'Copyright 2020 The Anton Project Authors',
+        sourceUrl: 'https://github.com/googlefonts/AntonFont',
+        version: 'Version 2.116; ttfautohint (v1.8.3)',
+      },
+    ];
+
+    const sha256Hex = (p: string) => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+
+    expect(sumMap.size).toBe(families.length * 2);
+
+    for (const f of families) {
+      const fontPath = path.join(fontsDir, f.fontFile);
+      const licPath = path.join(fontsDir, f.licenseFile);
+      expect(fs.existsSync(fontPath), `Missing font file ${f.fontFile}`).toBe(true);
+      expect(fs.existsSync(licPath), `Missing per-family license ${f.licenseFile}`).toBe(true);
+
+      const fontHash = sha256Hex(fontPath);
+      const licHash = sha256Hex(licPath);
+      expect(sumMap.get(f.fontFile), `Checksum mismatch for ${f.fontFile}`).toBe(fontHash);
+      expect(sumMap.get(f.licenseFile), `Checksum mismatch for ${f.licenseFile}`).toBe(licHash);
+
+      const licText = fs.readFileSync(licPath, 'utf8');
+      expect(licText).toContain(f.copyrightSnippet);
+      expect(licText).toContain(f.sourceUrl);
+      expect(licText).toContain(f.version);
+      expect(licText).toContain(fontHash);
+      expect(licText).toContain('SIL OPEN FONT LICENSE Version 1.1');
+
+      expect(notices).toContain(f.family);
+      expect(notices).toContain(f.fontFile);
+      expect(notices).toContain(f.licenseFile);
+      expect(notices).toContain(fontHash);
+      expect(notices).toContain(f.sourceUrl);
     }
   });
 });
