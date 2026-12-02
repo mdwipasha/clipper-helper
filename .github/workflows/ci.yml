@@ -245,6 +245,11 @@ jobs:
           CLIPPER_REQUIRE_REAL_COMPONENTS: '1'
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test real_components_capabilities
 
+      - name: Run M1.8 A/V Sync & E2E Pipeline Tests
+        env:
+          CLIPPER_REQUIRE_REAL_COMPONENTS: '1'
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test sync_e2e_tests -- --nocapture
+
       - name: Rust Unit Tests (Release Profile)
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --release --all
 

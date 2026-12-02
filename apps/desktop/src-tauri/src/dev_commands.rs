@@ -1192,7 +1192,7 @@ pub async fn import_fixture_project_inner(
     ArtifactRepo::new(store)
         .upsert(
             Some(&proj.id),
-            "video",
+            "source",
             &cache_key,
             &rel_path,
             meta.len(),
