@@ -2433,14 +2433,54 @@ mod tests {
         let (_tmp, ws, store, proj, mut comp, _hash, coordinator, job, token) =
             setup_export_fixture();
 
-        // Point component override at real FFmpeg and source at sample MP4
+        // Point custom FFmpeg override at real FFmpeg and source at sample MP4
         let comp_path = ws.join("cache/youtube/aqz-KE-bpKQ/src.mp4");
         std::fs::copy(&sample_mp4, &comp_path).unwrap();
+
+        // Probe real source dimensions/audio so crop & SSIM match any CLIPPER_LIVE_SAMPLE_MP4
+        let src_probe_out = std::process::Command::new(&ffprobe_exe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,width,height,r_frame_rate:format=duration",
+                "-of",
+                "json",
+                &comp_path.to_string_lossy(),
+            ])
+            .output()
+            .expect("ffprobe source sample");
+        assert!(src_probe_out.status.success(), "ffprobe sample failed");
+        let src_probe: serde_json::Value =
+            serde_json::from_slice(&src_probe_out.stdout).expect("parse source ffprobe JSON");
+        let src_streams = src_probe["streams"].as_array().unwrap();
+        let src_video = src_streams
+            .iter()
+            .find(|s| s["codec_type"] == "video")
+            .expect("video stream in sample MP4");
+        let src_w = src_video["width"].as_u64().unwrap_or(1920) as u32;
+        let src_h = src_video["height"].as_u64().unwrap_or(1080) as u32;
+        let has_audio = src_streams.iter().any(|s| s["codec_type"] == "audio");
+
+        let crop_rect = crate::composition::compute_centered_portrait_crop(src_w, src_h);
+        comp.sources[0].width = src_w;
+        comp.sources[0].height = src_h;
         comp.timeline[0].in_ms = 0;
         comp.timeline[0].out_ms = 5_000;
+        comp.layout = crate::composition::CompositionLayout::Fill {
+            crop: crop_rect.clone(),
+        };
         let (_, comp_hash) = crate::composition::canonicalize_and_hash(&comp).unwrap();
 
-        let _ = store.set_setting("component_override_ffmpeg", &ffmpeg_exe.to_string_lossy());
+        store
+            .set_setting(
+                crate::resolver::SETTING_CUSTOM_FFMPEG_PATH,
+                &ffmpeg_exe.to_string_lossy(),
+            )
+            .unwrap();
+        store
+            .set_setting(crate::resolver::SETTING_CUSTOM_FFMPEG_WARNING, "true")
+            .unwrap();
 
         let out_dir = ws.join("exports_live");
         let outcome = execute_export_job(ExportRunParams {
@@ -2459,7 +2499,7 @@ mod tests {
             event_sink: Arc::new(|_| {}),
             extra_sidecar_env: vec![],
             ticket_provider: Box::new(FakeTicketProvider),
-            source_has_audio: true,
+            source_has_audio: has_audio,
         })
         .await
         .expect("live FFmpeg export should pass render + ffprobe verify + finalize");
@@ -2467,5 +2507,111 @@ mod tests {
         let final_path = PathBuf::from(&outcome.output_path);
         assert!(final_path.is_file());
         assert!(outcome.file_size_bytes > 1024);
+
+        // Verify exported output metadata with ffprobe
+        let out_probe = std::process::Command::new(&ffprobe_exe)
+            .args([
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+                &final_path.to_string_lossy(),
+            ])
+            .output()
+            .expect("ffprobe exported MP4");
+        assert!(out_probe.status.success(), "ffprobe exported MP4 failed");
+        let out_probe_json: serde_json::Value =
+            serde_json::from_slice(&out_probe.stdout).expect("parse export ffprobe JSON");
+        eprintln!(
+            "[LIVE_EXPORT] path={} bytes={} encoder={} preset={} x_realtime={:.2}",
+            outcome.output_path,
+            outcome.file_size_bytes,
+            outcome.encoder_used,
+            outcome.preset_used,
+            outcome.render_x_realtime
+        );
+        eprintln!(
+            "[LIVE_EXPORT_FFPROBE] format={} duration={} streams={}",
+            out_probe_json["format"]["format_name"],
+            out_probe_json["format"]["duration"],
+            out_probe_json["streams"]
+        );
+
+        // Compare rendered first frame vs expected editor crop of source first frame (SSIM)
+        let crop_px = crate::render::crop_rect_to_pixels(&crop_rect, src_w, src_h);
+        let expected_crop_filter = format!(
+            "crop={}:{}:{}:{},scale=1080:1920:flags=lanczos",
+            crop_px.w, crop_px.h, crop_px.x, crop_px.y
+        );
+        let expected_png = ws.join("expected_frame0.png");
+        let rendered_png = ws.join("rendered_frame0.png");
+
+        let st_exp = std::process::Command::new(&ffmpeg_exe)
+            .args([
+                "-y",
+                "-ss",
+                "0",
+                "-i",
+                &comp_path.to_string_lossy(),
+                "-vf",
+                &expected_crop_filter,
+                "-frames:v",
+                "1",
+                &expected_png.to_string_lossy(),
+            ])
+            .output()
+            .expect("extract expected frame0");
+        assert!(st_exp.status.success(), "expected frame extraction failed");
+
+        let st_ren = std::process::Command::new(&ffmpeg_exe)
+            .args([
+                "-y",
+                "-ss",
+                "0",
+                "-i",
+                &final_path.to_string_lossy(),
+                "-frames:v",
+                "1",
+                &rendered_png.to_string_lossy(),
+            ])
+            .output()
+            .expect("extract rendered frame0");
+        assert!(st_ren.status.success(), "rendered frame extraction failed");
+
+        let ssim_out = std::process::Command::new(&ffmpeg_exe)
+            .args([
+                "-i",
+                &expected_png.to_string_lossy(),
+                "-i",
+                &rendered_png.to_string_lossy(),
+                "-lavfi",
+                "ssim",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .expect("run ffmpeg SSIM");
+        assert!(ssim_out.status.success(), "ffmpeg SSIM failed");
+        let ssim_stderr = String::from_utf8_lossy(&ssim_out.stderr);
+        let ssim_line = ssim_stderr
+            .lines()
+            .find(|l| l.contains("SSIM ") && l.contains("All:"))
+            .unwrap_or_else(|| panic!("Missing SSIM All line in stderr:\n{}", ssim_stderr));
+        eprintln!("[LIVE_EXPORT_SSIM] {}", ssim_line.trim());
+
+        let all_val_str = ssim_line
+            .split("All:")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .expect("parse SSIM All value");
+        let ssim_all: f64 = all_val_str.parse().expect("SSIM All float");
+        assert!(
+            ssim_all >= 0.85,
+            "Expected SSIM All >= 0.85 between editor crop and rendered first frame, got {}",
+            ssim_all
+        );
     }
 }
