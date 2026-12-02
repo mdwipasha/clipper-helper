@@ -550,16 +550,19 @@ async fn test_fetch_and_verify_manifest_via_dev_server() {
 #[tokio::test]
 async fn test_dev_panel_full_flow_sequence() {
     use clipper_helper_desktop_lib::dev_commands::{
-        dev_start_fixture_server, dev_stop_fixture_server, DEV_EXTRA_KEYS,
+        dev_stop_fixture_server, start_fixture_server_on_port, DEV_EXTRA_KEYS,
     };
 
     // Ensure server stopped initially
     let _ = dev_stop_fixture_server();
 
-    // 1. Start server
-    let start_res = dev_start_fixture_server().expect("start dev server");
+    // 1. Start server on ephemeral OS port (never fixed 8080) and read back bound URL
+    let start_res = start_fixture_server_on_port(0).expect("start dev server");
     assert_eq!(start_res.state, "running");
+    let bound_port = start_res.port.expect("ephemeral server port");
+    assert!(bound_port > 0, "ephemeral port must be non-zero");
     let server_url = start_res.url.expect("server url");
+    assert_eq!(server_url, format!("http://127.0.0.1:{}", bound_port));
 
     // Temp store for manifest sequence tracking
     let temp_db_dir = TempDir::new().expect("db dir");

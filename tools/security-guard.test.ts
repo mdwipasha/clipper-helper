@@ -396,4 +396,69 @@ describe('Security Baseline Guard', () => {
       majorMinor(cargoVersions.get('tauri-plugin-dialog'))
     );
   });
+
+  it('prevents tests from binding hardcoded literal ports instead of ephemeral port 0', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const trackedFiles = execSync('git ls-files', { encoding: 'utf8', cwd: repoRoot })
+      .split('\n')
+      .map((f: string) => f.trim())
+      .filter(Boolean);
+
+    const rustTestFiles = trackedFiles.filter(
+      (f) => f.startsWith('apps/desktop/src-tauri/tests/') && f.endsWith('.rs')
+    );
+    const rustSrcFiles = trackedFiles.filter(
+      (f) => f.startsWith('apps/desktop/src-tauri/src/') && f.endsWith('.rs')
+    );
+    const tsTestFiles = trackedFiles.filter(
+      (f) =>
+        (f.endsWith('.test.ts') || f.endsWith('.test.tsx')) && f !== 'tools/security-guard.test.ts'
+    );
+
+    const forbiddenBindingPatterns: Array<{ name: string; re: RegExp }> = [
+      {
+        name: 'TcpListener::bind with non-zero literal port',
+        re: /TcpListener::bind\s*\(\s*"(?:127\.0\.0\.1|localhost|0\.0\.0\.0):[1-9]\d*"/,
+      },
+      {
+        name: 'start_fixture_server_on_port with non-zero literal port',
+        re: /start_fixture_server_on_port\s*\(\s*[1-9]\d*\s*\)/,
+      },
+      {
+        name: 'dev_start_fixture_server() in tests (hardcodes 8080)',
+        re: /\bdev_start_fixture_server\s*\(\s*\)/,
+      },
+      {
+        name: 'Node .listen() / startDevServer with non-zero literal port',
+        re: /(?:\.listen\s*\(\s*[1-9]\d*|startDevServer\s*\([^)]*port:\s*[1-9]\d*)/,
+      },
+    ];
+
+    for (const rel of rustTestFiles) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      for (const { name, re } of forbiddenBindingPatterns) {
+        expect(content, `${rel} matched forbidden literal port binding (${name})`).not.toMatch(re);
+      }
+    }
+
+    for (const rel of rustSrcFiles) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      const testSectionIdx = content.indexOf('#[cfg(test)]');
+      if (testSectionIdx === -1) continue;
+      const testContent = content.slice(testSectionIdx);
+      for (const { name, re } of forbiddenBindingPatterns) {
+        expect(
+          testContent,
+          `${rel} #[cfg(test)] matched forbidden literal port binding (${name})`
+        ).not.toMatch(re);
+      }
+    }
+
+    for (const rel of tsTestFiles) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      for (const { name, re } of forbiddenBindingPatterns) {
+        expect(content, `${rel} matched forbidden literal port binding (${name})`).not.toMatch(re);
+      }
+    }
+  });
 });
