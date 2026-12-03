@@ -1,0 +1,153 @@
+name: Build Unsigned Beta Release (NSIS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_owner:
+        description: 'GitHub owner/org hosting clipper-helper-releases'
+        required: true
+        default: 'mdwipasha'
+        type: string
+      manifest_sequence:
+        description: 'Minimum embedded production manifest sequence'
+        required: true
+        default: '1'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-nsis:
+    name: Build & Draft Release (Unsigned NSIS)
+    runs-on: windows-latest
+    env:
+      CLIPPER_MANIFEST_OWNER: ${{ inputs.manifest_owner }}
+      CLIPPER_MIN_MANIFEST_SEQUENCE: ${{ inputs.manifest_sequence }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'apps/desktop/src-tauri'
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm -r build
+
+      - name: Run release profile smoke tests
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo test --release --lib manifest::tests
+          cargo test --release --lib updater::tests
+          cargo test --release --lib net::tests
+
+      - name: Build unsigned NSIS installer
+        run: pnpm --filter @clipper-helper/desktop tauri build --bundles nsis
+
+      - name: Scan repo and release build outputs for private key material
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pattern = 'BEGIN .*PRIVATE KEY|manifest-signing-private|clipper-manifest-priv|clipper-manifest-secret'
+          $matches = git ls-files | Select-String -Pattern $pattern
+          if ($matches) {
+            Write-Error "Private key material detected in tracked files:`n$($matches | Out-String)"
+          }
+          $releaseOutputs = Get-ChildItem -Path 'apps/desktop/src-tauri/target/release' -Include '*.exe','*.json','*.txt','*.md' -Recurse -File -ErrorAction SilentlyContinue |
+            Select-String -Pattern $pattern
+          if ($releaseOutputs) {
+            Write-Error "Private key material detected in release build outputs:`n$($releaseOutputs | Out-String)"
+          }
+          Write-Host "Clean: no private key material found."
+
+      - name: Stage release artifacts, SHA256SUMS, and verifier
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $conf = Get-Content -Raw 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json
+          $version = $conf.version
+          $tag = "v$version"
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+          $stageDir = 'release-artifacts'
+          if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
+          New-Item -ItemType Directory -Path $stageDir | Out-Null
+
+          $nsisDir = 'apps/desktop/src-tauri/target/release/bundle/nsis'
+          $installers = Get-ChildItem -Path $nsisDir -Filter '*.exe' -File
+          if ($installers.Count -eq 0) {
+            Write-Error "No NSIS installer found in $nsisDir"
+          }
+
+          $checksumLines = @()
+          foreach ($exe in $installers) {
+            Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $stageDir $exe.Name) -Force
+            $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $checksumLines += "$hash  $($exe.Name)"
+          }
+
+          $checksumPath = Join-Path $stageDir 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($checksumPath, ($checksumLines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+          Copy-Item -LiteralPath 'tools/verify-installer.ps1' -Destination (Join-Path $stageDir 'verify-installer.ps1') -Force
+
+          Write-Host "Staged release artifacts for $tag:"
+          Get-ChildItem -LiteralPath $stageDir | Format-Table Name, Length
+
+      - name: Verify staged checksum script passes
+        shell: pwsh
+        run: |
+          & ".\release-artifacts\verify-installer.ps1" -ChecksumFile ".\release-artifacts\SHA256SUMS.txt"
+
+      - name: Create or update DRAFT GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $title = "ClipperHelper $tag (Beta 0 - Unsigned)"
+          $notesLines = @(
+            "ClipperHelper $tag (Beta 0 pre-release, **unsigned** Windows per-user NSIS installer).",
+            "",
+            "### Verifikasi Checksum Sebelum Menjalankan Installer",
+            "1. Unduh ``.exe``, ``SHA256SUMS.txt``, dan ``verify-installer.ps1`` ke folder yang sama.",
+            "2. Klik kanan ``verify-installer.ps1`` -> *Run with PowerShell* (atau jalankan ``.\verify-installer.ps1`` di PowerShell).",
+            "3. Pastikan status menampilkan ``[OK] Checksum SHA-256 COCOK``.",
+            "",
+            "### Catatan Windows SmartScreen (Unsigned Beta 0)",
+            "Installer ini belum memiliki EV/authenticode code-signing certificate.",
+            "Jika muncul popup *""Windows protected your PC""*, klik **More info** -> **Run anyway**.",
+            "",
+            "Lihat ``docs/qa/BETA_GUIDE_ID.md`` untuk panduan lengkap instalasi, pemilihan folder data, dan pelaporan Diagnostik."
+          )
+
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          [System.IO.File]::WriteAllText($notesFile, ($notesLines -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+          $null = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag release-artifacts/* --clobber
+          } else {
+            gh release create $tag release-artifacts/* --draft --title $title --notes-file $notesFile
+          }

@@ -36,7 +36,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "publisher": "ClipperHelper",
     "copyright": "Copyright (c) 2026 ClipperHelper Contributors",
     "category": "Video",
@@ -49,6 +49,18 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": false
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer/nsis-hooks.nsh",
+        "compression": "lzma",
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

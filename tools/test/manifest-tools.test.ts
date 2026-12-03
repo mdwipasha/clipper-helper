@@ -284,4 +284,64 @@ describe('Manifest Signer & Dev Server Tools', () => {
       fs.rmSync(externalDir, { recursive: true, force: true });
     }
   });
+
+  it('configures per-user NSIS installer hooks and verifies verify-installer.ps1 against SHA256SUMS', () => {
+    const tauriConfPath = path.resolve(__dirname, '../../apps/desktop/src-tauri/tauri.conf.json');
+    const conf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+    expect(conf.bundle.targets).toContain('nsis');
+    expect(conf.bundle.windows.nsis.installMode).toBe('currentUser');
+    expect(conf.bundle.windows.nsis.installerHooks).toBe('installer/nsis-hooks.nsh');
+    expect(conf.bundle.windows.webviewInstallMode.type).toBe('downloadBootstrapper');
+
+    const hookPath = path.resolve(
+      __dirname,
+      '../../apps/desktop/src-tauri/installer/nsis-hooks.nsh'
+    );
+    const hookSrc = fs.readFileSync(hookPath, 'utf8');
+    expect(hookSrc).toContain('!macro NSIS_HOOK_POSTUNINSTALL');
+    expect(hookSrc).toContain('bootstrap.json');
+    expect(hookSrc).toContain('MB_DEFBUTTON2');
+
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipper-verify-ps1-'));
+    try {
+      const verifyScriptSrc = path.resolve(__dirname, '../verify-installer.ps1');
+      const verifyScriptDst = path.join(tmpDir, 'verify-installer.ps1');
+      fs.copyFileSync(verifyScriptSrc, verifyScriptDst);
+
+      const dummyExe = path.join(tmpDir, 'ClipperHelper_0.1.0-beta.1_x64-setup.exe');
+      const payload = Buffer.from('beta0-dummy-nsis-payload');
+      fs.writeFileSync(dummyExe, payload);
+      const validSha = computeSha256(payload);
+
+      const checksumFile = path.join(tmpDir, 'SHA256SUMS.txt');
+      fs.writeFileSync(
+        checksumFile,
+        `${validSha}  ClipperHelper_0.1.0-beta.1_x64-setup.exe\r\n`,
+        'utf8'
+      );
+
+      const okOutput = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', verifyScriptDst],
+        { cwd: tmpDir, encoding: 'utf8' }
+      );
+      expect(okOutput).toContain('[OK]');
+
+      // Tamper with payload -> must fail with non-zero exit
+      fs.writeFileSync(dummyExe, Buffer.from('tampered-payload'));
+      expect(() =>
+        execFileSync(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', verifyScriptDst],
+          { cwd: tmpDir, encoding: 'utf8', stdio: 'pipe' }
+        )
+      ).toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
