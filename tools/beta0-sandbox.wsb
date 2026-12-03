@@ -1,0 +1,20 @@
+<Configuration>
+  <!-- ClipperHelper Beta 0 — Isolated Windows Sandbox Test Plan -->
+  <!-- Double-click this file on Windows 10/11 Pro/Enterprise (with Windows Sandbox enabled)
+       after copying the installer .exe, SHA256SUMS.txt, and verify-installer.ps1 into
+       F:\coding\clipper-helper\release-artifacts (or update HostFolder to your staged folder). -->
+  <VGpu>Disable</VGpu>
+  <Networking>Enable</Networking>
+  <ClipboardRedirection>Enable</ClipboardRedirection>
+  <MemoryInMB>8192</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>F:\coding\clipper-helper\release-artifacts</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\ClipperHelper-Beta0</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>explorer.exe C:\Users\WDAGUtilityAccount\Desktop\ClipperHelper-Beta0</Command>
+  </LogonCommand>
+</Configuration>
