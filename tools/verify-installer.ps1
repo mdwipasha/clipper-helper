@@ -75,7 +75,16 @@ if ([string]::IsNullOrWhiteSpace($expectedHash)) {
 }
 
 Write-Host "Memeriksa SHA-256 untuk: $installerName"
-$actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+$stream = [System.IO.File]::OpenRead($InstallerPath)
+try {
+  $hashBytes = $sha256.ComputeHash($stream)
+}
+finally {
+  $stream.Dispose()
+  $sha256.Dispose()
+}
+$actualHash = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
 
 Write-Host "  Expected : $expectedHash"
 Write-Host "  Actual   : $actualHash"
