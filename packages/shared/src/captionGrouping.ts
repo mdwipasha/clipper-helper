@@ -2,6 +2,8 @@ import type { CaptionWord } from './composition.js';
 import type { CaptionStyle } from './template.js';
 
 export const CAPTION_LINE_GAP_MS = 700;
+/** Provisional safe-zone default bottom offset (percent from bottom -> block ~62-70% from top). */
+export const DEFAULT_CAPTION_BOTTOM_OFFSET_PCT = 30;
 
 export type CaptionStylePresetId = 'bersih' | 'tebal' | 'kotak';
 
@@ -51,7 +53,7 @@ export const CAPTION_STYLE_PRESETS: Record<CaptionStylePresetId, CaptionStyle> =
     outlinePx: 3,
     shadow: true,
     positionAnchor: 'bottom',
-    offsetYPct: 18,
+    offsetYPct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
     maxWordsPerLine: 4,
     maxLines: 2,
     animation: 'phrase',
@@ -67,7 +69,7 @@ export const CAPTION_STYLE_PRESETS: Record<CaptionStylePresetId, CaptionStyle> =
     outlinePx: 6,
     shadow: true,
     positionAnchor: 'bottom',
-    offsetYPct: 18,
+    offsetYPct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
     maxWordsPerLine: 3,
     maxLines: 2,
     animation: 'word_highlight',
@@ -83,7 +85,7 @@ export const CAPTION_STYLE_PRESETS: Record<CaptionStylePresetId, CaptionStyle> =
     outlinePx: 8,
     shadow: false,
     positionAnchor: 'bottom',
-    offsetYPct: 18,
+    offsetYPct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
     maxWordsPerLine: 4,
     maxLines: 2,
     animation: 'phrase',
@@ -102,7 +104,7 @@ export function clampSafeOffsetYPct(
   if (anchor === 'center') {
     return Math.min(15, Math.max(-15, offsetYPct));
   }
-  return Math.min(38, Math.max(16, offsetYPct));
+  return Math.min(42, Math.max(16, offsetYPct));
 }
 
 /**

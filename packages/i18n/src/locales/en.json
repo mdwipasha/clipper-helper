@@ -1,6 +1,5 @@
 {
   "app": {
-    "devPanelSummary": "Developer Debug Panel (DEV only)",
     "name": "ClipperHelper",
     "welcome": "Welcome to ClipperHelper",
     "version": "Version {version}",
@@ -106,7 +105,6 @@
     "ffprobeLabel": "ffprobe:",
     "encodersInBuild": "Encoders in build:",
     "noneLabel": "none",
-    "debugManifestUrlLabel": "Debug Manifest URL:",
     "overallProgress": "Overall ({done}/{total}): {percent}%",
     "etaShort": "ETA: {eta}",
     "itemProgress": "{component} ({stage}): {percent}%",
@@ -336,7 +334,6 @@
     "generating": "Processing…",
     "rangeMismatchSavedHint": "Range changed — updates are saved automatically before downloading.",
     "previewIframeTitle": "YouTube Preview Player",
-    "forceTimecodeOnlyDev": "Force timecode-only",
     "timelineStartAria": "Timeline start handle",
     "timelineEndAria": "Timeline end handle",
     "clipDurationSummary": "{hms} ({seconds} s)"
@@ -494,7 +491,12 @@
       "center": "Center",
       "reset": "Reset",
       "overviewTitle": "Full source frame",
-      "overviewHint": "Drag rectangle to position 9:16 crop"
+      "overviewHint": "Drag rectangle to position 9:16 crop",
+      "qualityLabel": "Quality: {tier} ({factor}×)",
+      "qualityTierBaik": "good",
+      "qualityTierSedang": "medium",
+      "qualityTierBuram": "soft",
+      "zoomSharpnessHint": "Higher zoom increases upscaling and reduces sharpness at 1080×1920 export."
     },
     "trim": {
       "title": "Timeline & Trim",

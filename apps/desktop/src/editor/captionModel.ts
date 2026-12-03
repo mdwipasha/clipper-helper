@@ -6,6 +6,7 @@ import {
   CaptionWord,
   clampSafeOffsetYPct,
   Composition,
+  DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
   SourceTranscript,
   stripEmojiForMvp,
   TimelineSegment,
@@ -421,6 +422,9 @@ export function patchCaptionStyleModel(
     fontSizePct: Math.min(15, Math.max(1, Number(merged.fontSizePct) || 4.5)),
     outlinePx: Math.min(15, Math.max(0, Number(merged.outlinePx) || 0)),
     maxWordsPerLine: Math.min(50, Math.max(1, Math.round(Number(merged.maxWordsPerLine) || 4))),
-    offsetYPct: clampSafeOffsetYPct(merged.positionAnchor, Number(merged.offsetYPct) || 18),
+    offsetYPct: clampSafeOffsetYPct(
+      merged.positionAnchor,
+      Number(merged.offsetYPct) || DEFAULT_CAPTION_BOTTOM_OFFSET_PCT
+    ),
   };
 }

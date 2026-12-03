@@ -574,7 +574,7 @@ export function EditorCaptionPanel({
               data-testid="slider-caption-offset-y"
               disabled={editingDisabled || captions.style.positionAnchor === 'center'}
               min={10}
-              max={38}
+              max={42}
               step={1}
               value={captions.style.offsetYPct}
               onChange={(ev) =>

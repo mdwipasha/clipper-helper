@@ -20,6 +20,7 @@ import {
 } from 'react';
 import {
   cropRectToCssTransform,
+  evaluateCropSourceQuality,
   getZoomFromCropRect,
   MAX_CROP_ZOOM,
   MIN_CROP_ZOOM,
@@ -1624,48 +1625,89 @@ export function EditorView({
                 {t('editor.preview.panHint', undefined, locale)}
               </p>
 
-              {/* Crop zoom & align controls */}
-              <div className="w-full flex flex-wrap items-center gap-2 text-xs">
-                <label className="flex items-center gap-2 flex-1 min-w-[160px] text-slate-300">
-                  <span>{t('editor.preview.zoom', undefined, locale)}</span>
-                  <input
-                    type="range"
-                    data-testid="crop-zoom-slider"
-                    aria-label={t('editor.preview.zoom', undefined, locale)}
-                    disabled={isExportActive}
-                    min={MIN_CROP_ZOOM}
-                    max={MAX_CROP_ZOOM}
-                    step={0.05}
-                    value={cropZoom}
-                    onChange={(ev) =>
-                      dispatchCommand({
-                        type: 'zoom',
-                        factor: Number(ev.target.value),
-                        coalesceKey: 'slider-zoom',
-                      })
-                    }
-                    className="flex-1 accent-emerald-400 disabled:opacity-40"
-                  />
-                </label>
-                <button
-                  type="button"
-                  data-testid="btn-crop-center"
-                  disabled={isExportActive}
-                  onClick={() => dispatchCommand({ type: 'centerCrop' })}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {t('editor.preview.center', undefined, locale)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-crop-reset"
-                  disabled={isExportActive}
-                  onClick={() => dispatchCommand({ type: 'resetCrop' })}
-                  className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {t('editor.preview.reset', undefined, locale)}
-                </button>
-              </div>
+              {/* Crop zoom, align & source-quality indicator */}
+              {(() => {
+                const quality = evaluateCropSourceQuality(currentCrop, media.width, media.height);
+                const tierKey =
+                  quality.tier === 'baik'
+                    ? 'editor.preview.qualityTierBaik'
+                    : quality.tier === 'sedang'
+                      ? 'editor.preview.qualityTierSedang'
+                      : 'editor.preview.qualityTierBuram';
+                const tierBadgeClass =
+                  quality.tier === 'baik'
+                    ? 'bg-emerald-950/70 border-emerald-700/80 text-emerald-200'
+                    : quality.tier === 'sedang'
+                      ? 'bg-amber-950/70 border-amber-700/80 text-amber-200'
+                      : 'bg-rose-950/70 border-rose-700/80 text-rose-200';
+                const formattedFactor =
+                  locale === 'id'
+                    ? quality.effectiveUpscaleFactor.toFixed(1).replace('.', ',')
+                    : quality.effectiveUpscaleFactor.toFixed(1);
+                return (
+                  <div className="w-full space-y-1.5">
+                    <div className="w-full flex flex-wrap items-center gap-2 text-xs">
+                      <label className="flex items-center gap-2 flex-1 min-w-[160px] text-slate-300">
+                        <span>{t('editor.preview.zoom', undefined, locale)}</span>
+                        <input
+                          type="range"
+                          data-testid="crop-zoom-slider"
+                          aria-label={t('editor.preview.zoom', undefined, locale)}
+                          disabled={isExportActive}
+                          min={MIN_CROP_ZOOM}
+                          max={MAX_CROP_ZOOM}
+                          step={0.05}
+                          value={cropZoom}
+                          onChange={(ev) =>
+                            dispatchCommand({
+                              type: 'zoom',
+                              factor: Number(ev.target.value),
+                              coalesceKey: 'slider-zoom',
+                            })
+                          }
+                          className="flex-1 accent-emerald-400 disabled:opacity-40"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="btn-crop-center"
+                        disabled={isExportActive}
+                        onClick={() => dispatchCommand({ type: 'centerCrop' })}
+                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {t('editor.preview.center', undefined, locale)}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="btn-crop-reset"
+                        disabled={isExportActive}
+                        onClick={() => dispatchCommand({ type: 'resetCrop' })}
+                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {t('editor.preview.reset', undefined, locale)}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span
+                        data-testid="crop-quality-badge"
+                        className={`px-2 py-0.5 rounded border font-medium ${tierBadgeClass}`}
+                      >
+                        {t(
+                          'editor.preview.qualityLabel',
+                          {
+                            tier: t(tierKey, undefined, locale),
+                            factor: formattedFactor,
+                          },
+                          locale
+                        )}
+                      </span>
+                      <span className="text-slate-400">
+                        {t('editor.preview.zoomSharpnessHint', undefined, locale)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Right: Inspector Tabs (Frame & Crop Overview | Captions) + Transport */}

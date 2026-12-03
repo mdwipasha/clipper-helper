@@ -1,6 +1,5 @@
 {
   "app": {
-    "devPanelSummary": "Panel Debug Pengembang (khusus DEV)",
     "name": "ClipperHelper",
     "welcome": "Selamat datang di ClipperHelper",
     "version": "Versi {version}",
@@ -106,7 +105,6 @@
     "ffprobeLabel": "ffprobe:",
     "encodersInBuild": "Encoder di build:",
     "noneLabel": "tidak ada",
-    "debugManifestUrlLabel": "URL Manifest Debug:",
     "overallProgress": "Keseluruhan ({done}/{total}): {percent}%",
     "etaShort": "ETA: {eta}",
     "itemProgress": "{component} ({stage}): {percent}%",
@@ -336,7 +334,6 @@
     "generating": "Memproses…",
     "rangeMismatchSavedHint": "Rentang diubah — perubahan akan disimpan otomatis sebelum mengunduh.",
     "previewIframeTitle": "Pemutar pratinjau YouTube",
-    "forceTimecodeOnlyDev": "Paksa timecode-only",
     "timelineStartAria": "Pegangan waktu mulai timeline",
     "timelineEndAria": "Pegangan waktu akhir timeline",
     "clipDurationSummary": "{hms} ({seconds} dtk)"
@@ -494,7 +491,12 @@
       "center": "Tengah",
       "reset": "Reset",
       "overviewTitle": "Bingkai sumber penuh",
-      "overviewHint": "Seret kotak untuk memposisikan crop 9:16"
+      "overviewHint": "Seret kotak untuk memposisikan crop 9:16",
+      "qualityLabel": "Kualitas: {tier} ({factor}×)",
+      "qualityTierBaik": "baik",
+      "qualityTierSedang": "sedang",
+      "qualityTierBuram": "buram",
+      "zoomSharpnessHint": "Memperbesar zoom mengurangi ketajaman gambar saat ekspor ke 1080×1920."
     },
     "trim": {
       "title": "Timeline & Potong",

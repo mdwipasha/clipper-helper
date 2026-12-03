@@ -339,7 +339,7 @@ export function ComponentsView({
         {import.meta.env.DEV && overview?.manifest_url_config.can_override_in_ui && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800 text-xs">
             <label htmlFor="debug-manifest-url" className="text-slate-400">
-              {t('components.debugManifestUrlLabel', undefined, locale)}
+              Debug Manifest URL:
             </label>
             <input
               id="debug-manifest-url"

@@ -72,6 +72,14 @@ function findHardcodedUiStrings(filePath: string): string[] {
   const fileName = path.basename(filePath);
 
   function visit(node: ts.Node): void {
+    // Skip strict `import.meta.env.DEV && (...)` debug-only UI branches (tree-shaken in release).
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      node.left.getText(sf).includes('import.meta.env.DEV')
+    ) {
+      return;
+    }
     if (ts.isJsxText(node)) {
       const normalized = node.getText(sf).replace(/\s+/g, ' ').trim();
       if (normalized && !ALLOWED_JSX_TEXT.has(normalized) && /[\p{L}\p{N}]/u.test(normalized)) {

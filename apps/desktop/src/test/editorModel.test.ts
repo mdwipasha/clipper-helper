@@ -6,6 +6,7 @@ import {
   computeBasePortraitCropSize,
   cropRectToCssTransform,
   defaultCropRect,
+  evaluateCropSourceQuality,
   getZoomFromCropRect,
   panCropRect,
   zoomCropRect,
@@ -363,5 +364,27 @@ describe('editorState command pattern, coalescing, undo/redo limit & property in
       }
       state = afterDo;
     }
+  });
+
+  it('classifies source crop upscale quality (baik <= 1.8x, sedang <= 2.5x, buram > 2.5x)', () => {
+    const base1080 = defaultCropRect(1920, 1080);
+    const qGood = evaluateCropSourceQuality(base1080, 1920, 1080);
+    expect(qGood.effectiveUpscaleFactor).toBeCloseTo(1.78, 1);
+    expect(qGood.tier).toBe('baik');
+
+    const zoomedMedium = zoomCropRect(base1080, 1.25, 1920, 1080);
+    const qMedium = evaluateCropSourceQuality(zoomedMedium, 1920, 1080);
+    expect(qMedium.effectiveUpscaleFactor).toBeGreaterThan(1.8);
+    expect(qMedium.effectiveUpscaleFactor).toBeLessThanOrEqual(2.5);
+    expect(qMedium.tier).toBe('sedang');
+
+    const zoomedSoft = zoomCropRect(base1080, 1.8, 1920, 1080);
+    const qSoft = evaluateCropSourceQuality(zoomedSoft, 1920, 1080);
+    expect(qSoft.effectiveUpscaleFactor).toBeGreaterThan(2.5);
+    expect(qSoft.tier).toBe('buram');
+
+    const base720 = defaultCropRect(1280, 720);
+    const q720 = evaluateCropSourceQuality(base720, 1280, 720);
+    expect(q720.tier).toBe('buram');
   });
 });

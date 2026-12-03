@@ -19,6 +19,9 @@ pub const MAX_CAPTION_WORDS: usize = 5_000;
 pub const MAX_CAPTION_EDITS: usize = 5_000;
 pub const MAX_CAPTION_WORD_CHARS: usize = 120;
 pub const CAPTION_LINE_GAP_MS: f64 = 700.0;
+/// Provisional Beta 0 bottom safe-zone default (`app_config` seed = 30% from bottom so the
+/// caption block sits at ~62–70% from the top, above platform bottom UI; M2 templates override).
+pub const DEFAULT_CAPTION_BOTTOM_OFFSET_PCT: f64 = 30.0;
 
 #[derive(Error, Debug)]
 pub enum CompositionError {
@@ -287,7 +290,7 @@ pub fn default_caption_style() -> CaptionStyle {
         outline_px: 3.0,
         shadow: true,
         position_anchor: "bottom".to_string(),
-        offset_y_pct: 12.0,
+        offset_y_pct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
         max_words_per_line: 4,
         max_lines: 2,
         animation: "phrase".to_string(),
@@ -824,7 +827,7 @@ pub fn caption_style_for_preset(preset: CaptionStylePreset) -> CaptionStyle {
             outline_px: 3.0,
             shadow: true,
             position_anchor: "bottom".to_string(),
-            offset_y_pct: 18.0,
+            offset_y_pct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
             max_words_per_line: 4,
             max_lines: 2,
             animation: "phrase".to_string(),
@@ -840,7 +843,7 @@ pub fn caption_style_for_preset(preset: CaptionStylePreset) -> CaptionStyle {
             outline_px: 6.0,
             shadow: true,
             position_anchor: "bottom".to_string(),
-            offset_y_pct: 18.0,
+            offset_y_pct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
             max_words_per_line: 3,
             max_lines: 2,
             animation: "word_highlight".to_string(),
@@ -856,7 +859,7 @@ pub fn caption_style_for_preset(preset: CaptionStylePreset) -> CaptionStyle {
             outline_px: 8.0,
             shadow: false,
             position_anchor: "bottom".to_string(),
-            offset_y_pct: 18.0,
+            offset_y_pct: DEFAULT_CAPTION_BOTTOM_OFFSET_PCT,
             max_words_per_line: 4,
             max_lines: 2,
             animation: "phrase".to_string(),
@@ -866,12 +869,12 @@ pub fn caption_style_for_preset(preset: CaptionStylePreset) -> CaptionStyle {
     }
 }
 
-/// Safe-zone vertical margin percentage (`>= 10%` top, `>= 16%` bottom) for 9:16 mobile platforms.
+/// Safe-zone vertical margin percentage (`>= 10%` top, `>= 16%` up to `42%` bottom) for 9:16 mobile platforms.
 pub fn clamp_safe_offset_y_pct(anchor: &str, offset_y_pct: f64) -> f64 {
     match anchor {
         "top" => offset_y_pct.clamp(10.0, 40.0),
         "center" => offset_y_pct.clamp(-15.0, 15.0),
-        _ => offset_y_pct.clamp(16.0, 38.0),
+        _ => offset_y_pct.clamp(16.0, 42.0),
     }
 }
 
@@ -1572,5 +1575,24 @@ mod tests {
         comp.captions.words.clear();
         comp.captions.style.font_family = "Comic Sans MS".into();
         assert!(validate_composition(&comp).is_err());
+    }
+
+    #[test]
+    fn test_beta0_caption_bottom_safe_zone_defaults() {
+        let def = default_caption_style();
+        assert_eq!(def.position_anchor, "bottom");
+        assert_eq!(def.offset_y_pct, 30.0);
+        let top_pct_from_bottom =
+            100.0 - clamp_safe_offset_y_pct(&def.position_anchor, def.offset_y_pct);
+        assert!((62.0..=70.0).contains(&top_pct_from_bottom));
+
+        for preset in [
+            CaptionStylePreset::Bersih,
+            CaptionStylePreset::Tebal,
+            CaptionStylePreset::Kotak,
+        ] {
+            let st = caption_style_for_preset(preset);
+            assert_eq!(st.offset_y_pct, DEFAULT_CAPTION_BOTTOM_OFFSET_PCT);
+        }
     }
 }

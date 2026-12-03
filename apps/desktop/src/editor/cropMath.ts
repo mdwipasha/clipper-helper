@@ -193,3 +193,54 @@ export function cropRectToCssTransform(
     cssTransform: `translate(${translateVideoXPct.toFixed(4)}%, ${translateVideoYPct.toFixed(4)}%)`,
   };
 }
+
+export type CropQualityTier = 'baik' | 'sedang' | 'buram';
+
+export interface CropSourceQuality {
+  cropWidthPx: number;
+  cropHeightPx: number;
+  horizontalUpscale: number;
+  verticalUpscale: number;
+  effectiveUpscaleFactor: number;
+  tier: CropQualityTier;
+}
+
+/**
+ * Evaluates source sharpness degradation when scaling the active 9:16 crop region
+ * up to the target canvas (`outputWidth x outputHeight`, default `1080x1920`).
+ *
+ * Effective upscale factor matches Rust `render::compute_effective_upscale_factor`:
+ * `max(outputWidth / cropWidthPx, outputHeight / cropHeightPx)`:
+ * - `<= 1.8x` -> `'baik'` (good)
+ * - `<= 2.5x` -> `'sedang'` (medium)
+ * - `> 2.5x`  -> `'buram'` (soft)
+ */
+export function evaluateCropSourceQuality(
+  crop: Rect,
+  sourceWidth: number,
+  sourceHeight: number,
+  outputWidth = 1080,
+  outputHeight = 1920
+): CropSourceQuality {
+  const sw = Math.max(2, sourceWidth);
+  const sh = Math.max(2, sourceHeight);
+  const c = clampCropRect(crop, sw, sh);
+
+  const cropWidthPx = Math.max(2, Math.round(c.w * sw * 0.5) * 2);
+  const cropHeightPx = Math.max(2, Math.round(c.h * sh * 0.5) * 2);
+  const horizontalUpscale = outputWidth / cropWidthPx;
+  const verticalUpscale = outputHeight / cropHeightPx;
+  const effectiveUpscaleFactor = Math.max(horizontalUpscale, verticalUpscale);
+
+  const tier: CropQualityTier =
+    effectiveUpscaleFactor <= 1.8 ? 'baik' : effectiveUpscaleFactor <= 2.5 ? 'sedang' : 'buram';
+
+  return {
+    cropWidthPx,
+    cropHeightPx,
+    horizontalUpscale,
+    verticalUpscale,
+    effectiveUpscaleFactor,
+    tier,
+  };
+}

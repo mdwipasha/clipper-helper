@@ -556,7 +556,7 @@ export function App() {
         {import.meta.env.DEV && (
           <details className="mt-6 bg-slate-900/60 border border-slate-800 rounded-xl p-4">
             <summary className="cursor-pointer text-xs font-mono text-slate-400">
-              {t('app.devPanelSummary', undefined, locale)}
+              Developer Debug Panel (DEV only)
             </summary>
             <div className="mt-3">{import.meta.env.DEV && <DevPanel />}</div>
           </details>

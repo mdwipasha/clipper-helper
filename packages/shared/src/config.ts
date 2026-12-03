@@ -32,6 +32,12 @@ export type TicketConfig = z.infer<typeof TicketConfigSchema>;
 
 export const FlagsConfigSchema = z.object({
   caption_lead_offset_ms: z.number().int(),
+  /**
+   * Provisional safe-zone bottom margin percentage (30% up from bottom => caption bottom edge
+   * at ~70% from top, 2-line block ~62-70% from top, clear of platform bottom fifth).
+   * Template-specific safe zones replace this in M2.
+   */
+  caption_safe_bottom_offset_pct: z.number().min(16).max(45),
 });
 
 export type FlagsConfig = z.infer<typeof FlagsConfigSchema>;
@@ -84,6 +90,7 @@ export const SEED_APP_CONFIG: AppConfig = {
   },
   flags: {
     caption_lead_offset_ms: 0,
+    caption_safe_bottom_offset_pct: 30,
   },
   preview: {
     bridge_url: 'https://clipper-bridge.vercel.app',

@@ -433,7 +433,7 @@ export function RangePickerView({
                   onChange={(e) => handleToggleForceTimecodeOnly(e.target.checked)}
                   className="accent-amber-500"
                 />
-                <span>{t('range.forceTimecodeOnlyDev', undefined, locale)}</span>
+                <span>Force timecode-only</span>
               </label>
             )}
             <button

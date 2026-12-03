@@ -136,6 +136,25 @@ pub fn crop_rect_to_pixels(rect: &Rect, source_width: u32, source_height: u32) -
     PixelCrop { x, y, w, h }
 }
 
+/// Computes the effective render upscale factor when scaling a cropped region from
+/// `(source_width x source_height)` up to `(output_width x output_height)` (default `1080x1920`).
+///
+/// Mirrors TypeScript `evaluateCropSourceQuality` in `apps/desktop/src/editor/cropMath.ts`:
+/// `max(output_width / crop_w_px, output_height / crop_h_px)` (`<= 1.8` baik, `<= 2.5` sedang, `> 2.5` buram).
+/// For an unzoomed 1920x1080 landscape source (`crop = 608x1080`), this equals `1.78x`.
+pub fn compute_effective_upscale_factor(
+    rect: &Rect,
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+) -> f64 {
+    let pc = crop_rect_to_pixels(rect, source_width, source_height);
+    let h_factor = (output_width as f64) / (pc.w as f64);
+    let v_factor = (output_height as f64) / (pc.h as f64);
+    h_factor.max(v_factor)
+}
+
 // ---------------------------------------------------------------------------
 // Encoder presets (S4-render.md §4)
 // ---------------------------------------------------------------------------
@@ -1832,5 +1851,24 @@ mod tests {
             assert!(lic_str.contains("Source URL: https://"));
             assert!(lic_str.contains("Version:"));
         }
+    }
+
+    #[test]
+    fn test_effective_upscale_factor_matches_frontend_thresholds() {
+        let crop_1080 = crate::composition::compute_centered_portrait_crop(1920, 1080);
+        let factor_1080 = compute_effective_upscale_factor(&crop_1080, 1920, 1080, 1080, 1920);
+        assert!(
+            (factor_1080 - 1.776).abs() < 0.02,
+            "1080p default crop should be ~1.78x (<= 1.8x baik), got {}",
+            factor_1080
+        );
+
+        let crop_720 = crate::composition::compute_centered_portrait_crop(1280, 720);
+        let factor_720 = compute_effective_upscale_factor(&crop_720, 1280, 720, 1080, 1920);
+        assert!(
+            factor_720 > 2.5,
+            "720p default crop (~2.67x) should exceed 2.5x, got {}",
+            factor_720
+        );
     }
 }
