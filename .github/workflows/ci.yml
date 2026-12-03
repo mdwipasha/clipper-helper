@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, 'feature/**', 'm1*']
+    branches: [main, master, 'feature/**', 'm1*', 'beta*']
   pull_request:
     branches: [main, master, 'feature/**']
 
@@ -274,14 +274,17 @@ jobs:
             exit 1
           }
           $content = [System.IO.File]::ReadAllText($item.FullName, [System.Text.Encoding]::GetEncoding("ISO-8859-1"))
-          $devCmds = @("dev_run_fake_sidecar", "dev_get_system_info", "dev_reset_workspace", "dev_install_component", "dev_rollback_component", "dev_retry_quarantined_component", "dev_reset_manifest_sequence_floor", "dev_set_custom_ffmpeg", "dev_import_fixture_project", "find_node_executable", "CLIPPER_DEV_NODE_PATH", "fnm_multishells", "NVM_HOME", "where.exe")
+          $privHexPrefix = "302e0201" + "00300506032b657004220420"
+          $privB64Prefix = "MC4CAQAw" + "BQYDK2VwBCIE"
+          $privPemMarker = "BEGIN PRIVATE" + " KEY"
+          $devCmds = @("dev_run_fake_sidecar", "dev_get_system_info", "dev_reset_workspace", "dev_install_component", "dev_rollback_component", "dev_retry_quarantined_component", "dev_reset_manifest_sequence_floor", "dev_set_custom_ffmpeg", "dev_import_fixture_project", "find_node_executable", "CLIPPER_DEV_NODE_PATH", "fnm_multishells", "NVM_HOME", "where.exe", "clipper-manifest-dev", $privHexPrefix, $privB64Prefix, $privPemMarker)
           foreach ($cmd in $devCmds) {
             if ($content.Contains($cmd)) {
-              Write-Error "Security guard violation: dev command '$cmd' detected in release binary!"
+              Write-Error "Security guard violation: forbidden token '$cmd' detected in release binary!"
               exit 1
             }
           }
-          Write-Host "Release binary verified: strict isolation confirmed (zero dev commands present)."
+          Write-Host "Release binary verified: strict isolation confirmed (zero dev commands, dev keys, or private keys present)."
 
       - name: Upload Desktop Binary Artifact
         uses: actions/upload-artifact@v4

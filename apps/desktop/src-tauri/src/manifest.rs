@@ -84,16 +84,35 @@ pub struct ManifestPublicKey {
     pub public_key_hex: &'static str,
 }
 
-/// Pinned embedded manifest signing keys (active + next).
-/// Kept strictly separate from ticket signing keys per SECURITY §8.
+/// Pinned embedded manifest signing keys (`manifest-active` + `manifest-next`).
+/// Release builds (`#[cfg(not(debug_assertions))]`) embed ONLY the production kids;
+/// debug builds additionally permit `clipper-manifest-dev` for local fixture testing.
+/// Kept strictly separate from export ticket signing keys per SECURITY §8.
+#[cfg(not(debug_assertions))]
 pub const EMBEDDED_MANIFEST_KEYS: &[ManifestPublicKey] = &[
     ManifestPublicKey {
-        kid: "clipper-manifest-2026-active",
-        public_key_hex: "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
+        kid: "manifest-active",
+        public_key_hex: env!("CLIPPER_MANIFEST_ACTIVE_PUB_HEX"),
     },
     ManifestPublicKey {
-        kid: "clipper-manifest-2026-next",
-        public_key_hex: "a51a5c657a79e6005c28f2e21b06f851082c5d1e8ef0ce7e3e46c7ad7f94e9f7",
+        kid: "manifest-next",
+        public_key_hex: env!("CLIPPER_MANIFEST_NEXT_PUB_HEX"),
+    },
+];
+
+#[cfg(debug_assertions)]
+pub const EMBEDDED_MANIFEST_KEYS: &[ManifestPublicKey] = &[
+    ManifestPublicKey {
+        kid: "manifest-active",
+        public_key_hex: env!("CLIPPER_MANIFEST_ACTIVE_PUB_HEX"),
+    },
+    ManifestPublicKey {
+        kid: "manifest-next",
+        public_key_hex: env!("CLIPPER_MANIFEST_NEXT_PUB_HEX"),
+    },
+    ManifestPublicKey {
+        kid: "clipper-manifest-dev",
+        public_key_hex: "aaaf48f0cbd01c1f79573f139a5b0401b488ac44e0b103d64dea533b075c997b",
     },
 ];
 
@@ -804,6 +823,109 @@ mod tests {
         ];
         for (raw, expected) in cases {
             assert_eq!(format_component_version(raw), expected, "raw={}", raw);
+        }
+    }
+
+    #[test]
+    fn test_release_profile_rejects_dev_key_and_accepts_production_key() {
+        use ed25519_dalek::Signer;
+
+        // Every embedded key must decode to a valid 32-byte Ed25519 curve point
+        for pk in EMBEDDED_MANIFEST_KEYS {
+            let bytes = hex::decode(pk.public_key_hex).expect("hex public key");
+            let arr: [u8; 32] = bytes.try_into().expect("32-byte pubkey");
+            VerifyingKey::from_bytes(&arr).expect("valid Ed25519 point");
+        }
+
+        let dev_seed = SigningKey::from_bytes(&[0x42u8; 32]);
+        let payload = br#"{"schema":1,"sequence":5,"generated_at":"2026-12-03T00:00:00Z","channel":"beta","components":[]}"#;
+
+        #[cfg(not(debug_assertions))]
+        {
+            let dev_sig = format!(
+                r#"{{"kid":"clipper-manifest-dev","signature":"{}"}}"#,
+                hex::encode(dev_seed.sign(payload).to_bytes())
+            );
+            let kids: Vec<&str> = EMBEDDED_MANIFEST_KEYS.iter().map(|k| k.kid).collect();
+            assert_eq!(kids, vec!["manifest-active", "manifest-next"]);
+
+            let err_dev = verify_manifest(
+                payload,
+                dev_sig.as_bytes(),
+                "0.1.0-beta.1",
+                "install-rel-1",
+                1,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err_dev, ManifestError::UnknownKeyId(ref k) if k == "clipper-manifest-dev"),
+                "Release must reject clipper-manifest-dev with UnknownKeyId, got {:?}",
+                err_dev
+            );
+
+            // Forging manifest-active with a non-production private key must fail strict verification
+            let forged_active_sig = format!(
+                r#"{{"kid":"manifest-active","signature":"{}"}}"#,
+                hex::encode(dev_seed.sign(payload).to_bytes())
+            );
+            let err_forged = verify_manifest(
+                payload,
+                forged_active_sig.as_bytes(),
+                "0.1.0-beta.1",
+                "install-rel-1",
+                1,
+                None,
+            )
+            .unwrap_err();
+            assert!(matches!(err_forged, ManifestError::BadSignature(_)));
+        }
+        let _ = &dev_seed;
+
+        // Verify a production `manifest-active` keypair succeeds cleanly (either via injected test
+        // public key matching CLIPPER_TEST_MANIFEST_ACTIVE_PRIV_HEX or an ephemeral pair).
+        if let Ok(priv_hex) = std::env::var("CLIPPER_TEST_MANIFEST_ACTIVE_PRIV_HEX") {
+            let der = hex::decode(priv_hex.trim()).expect("valid PKCS8 hex");
+            assert!(der.len() >= 32);
+            let raw_seed: [u8; 32] = der[der.len() - 32..].try_into().expect("32-byte seed");
+            let active_key = SigningKey::from_bytes(&raw_seed);
+            let active_sig = format!(
+                r#"{{"kid":"manifest-active","signature":"{}"}}"#,
+                hex::encode(active_key.sign(payload).to_bytes())
+            );
+            let accepted = verify_manifest(
+                payload,
+                active_sig.as_bytes(),
+                "0.1.0-beta.1",
+                "install-rel-1",
+                1,
+                None,
+            )
+            .expect(
+                "manifest signed by active production key must be accepted with extra_keys=None",
+            );
+            assert_eq!(accepted.channel, "beta");
+        } else {
+            let active_key = SigningKey::from_bytes(&[0x77u8; 32]);
+            let pub_hex = hex::encode(active_key.verifying_key().as_bytes());
+            let prod_keys = [ManifestPublicKey {
+                kid: "manifest-active-ephemeral-test",
+                public_key_hex: Box::leak(pub_hex.into_boxed_str()),
+            }];
+            let active_sig = format!(
+                r#"{{"kid":"manifest-active-ephemeral-test","signature":"{}"}}"#,
+                hex::encode(active_key.sign(payload).to_bytes())
+            );
+            let accepted = verify_manifest(
+                payload,
+                active_sig.as_bytes(),
+                "0.1.0-beta.1",
+                "install-rel-1",
+                1,
+                Some(&prod_keys),
+            )
+            .expect("ephemeral Ed25519 signature must succeed");
+            assert_eq!(accepted.sequence, 5);
         }
     }
 }

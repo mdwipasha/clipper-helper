@@ -1,7 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevServer } from '../src/dev-server.js';
+import { assertPathOutsideRepo, generateProductionKeyPairs } from '../src/keygen.js';
 import {
   buildManifest,
   computeSha256,
@@ -150,5 +153,49 @@ describe('Manifest Signer & Dev Server Tools', () => {
     expect(decoded.map((e) => e.name)).toEqual(['ffmpeg.exe', 'ffprobe.exe']);
     expect(decoded[0]!.data.toString('utf8')).toBe('MZ_fake_ffmpeg_binary_content_123456');
     expect(decoded[1]!.data.toString('utf8')).toBe('MZ_fake_ffprobe_binary_content_987654');
+  });
+
+  it('keygen rejects paths inside the repo and writes manifest-active + manifest-next externally without logging secrets', () => {
+    const insideRepoPath = path.resolve(__dirname, '../target/illegal-key-dir');
+    expect(() => assertPathOutsideRepo(insideRepoPath)).toThrow(/inside repository root/i);
+
+    // Pick a parent directory guaranteed outside the repository root even if TEMP points inside target/
+    const repoRoot = path.resolve(__dirname, '../..');
+    const candidateBase = os.tmpdir().toLowerCase().startsWith(repoRoot.toLowerCase())
+      ? os.homedir()
+      : os.tmpdir();
+    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-keygen-test-'));
+    try {
+      const generated = generateProductionKeyPairs({ outDir: externalDir });
+      expect(generated.map((g) => g.kid)).toEqual(['manifest-active', 'manifest-next']);
+      for (const item of generated) {
+        expect(item.publicKeyHex).toMatch(/^[a-f0-9]{64}$/);
+        expect(fs.existsSync(item.privPath)).toBe(true);
+        expect(fs.existsSync(item.pubPath)).toBe(true);
+      }
+
+      // Run CLI mode on a fresh external dir and verify stdout prints ONLY public keys, never private hex
+      const cliOutDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-keygen-cli-'));
+      try {
+        const keygenScript = path.resolve(__dirname, '../src/keygen.js');
+        const stdout = execFileSync(process.execPath, [keygenScript, '--out-dir', cliOutDir], {
+          encoding: 'utf8',
+        });
+        expect(stdout).toContain('manifest-active');
+        expect(stdout).toContain('manifest-next');
+        const activePriv = fs
+          .readFileSync(path.join(cliOutDir, 'manifest-active.priv.hex'), 'utf8')
+          .trim();
+        const nextPriv = fs
+          .readFileSync(path.join(cliOutDir, 'manifest-next.priv.hex'), 'utf8')
+          .trim();
+        expect(stdout).not.toContain(activePriv);
+        expect(stdout).not.toContain(nextPriv);
+      } finally {
+        fs.rmSync(cliOutDir, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(externalDir, { recursive: true, force: true });
+    }
   });
 });

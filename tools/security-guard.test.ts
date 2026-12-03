@@ -284,16 +284,56 @@ describe('Security Baseline Guard', () => {
     }
   });
 
-  it('asserts no private keys or dev key files are tracked or committed in git', () => {
-    const trackedFiles = execSync('git ls-files', { encoding: 'utf8' })
+  it('asserts no private keys or dev key files are tracked or present in build outputs', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const trackedFiles = execSync('git ls-files', { encoding: 'utf8', cwd: repoRoot })
       .split('\n')
       .map((f: string) => f.trim())
       .filter(Boolean);
 
+    const ED25519_PKCS8_HEX_PREFIX = '302e0201' + '00300506032b657004220420';
+    const ED25519_PKCS8_B64_PREFIX = 'MC4CAQAw' + 'BQYDK2VwBCIE';
+    const PEM_PRIV_RX = new RegExp(`-----BEGIN (OPENSSH |EC |RSA )?PRIVATE` + ` KEY-----`);
+
     for (const file of trackedFiles) {
       expect(file).not.toMatch(/\.dev-keys\//);
-      expect(file).not.toMatch(/\.(priv|priv\.hex|pem|key)$/i);
+      expect(file).not.toMatch(/\.(priv|priv\.hex|pem|key|p12|pfx)$/i);
       expect(file).not.toMatch(/id_ed25519/i);
+
+      if (
+        /\.(ts|tsx|js|mjs|rs|json|md|yml|yaml|txt)$/i.test(file) &&
+        file !== 'tools/security-guard.test.ts'
+      ) {
+        const content = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+        expect(content, `${file} contains private key PEM marker`).not.toMatch(PEM_PRIV_RX);
+        expect(content, `${file} contains Ed25519 PKCS#8 DER private key prefix`).not.toContain(
+          ED25519_PKCS8_HEX_PREFIX
+        );
+        expect(content, `${file} contains Ed25519 PKCS#8 base64 private key prefix`).not.toContain(
+          ED25519_PKCS8_B64_PREFIX
+        );
+      }
+    }
+
+    // Also scan release frontend bundle & release binary if present
+    const distAssetsDir = path.resolve(repoRoot, 'apps/desktop/dist/assets');
+    if (fs.existsSync(distAssetsDir)) {
+      for (const jsFile of fs.readdirSync(distAssetsDir).filter((f) => f.endsWith('.js'))) {
+        const bundle = fs.readFileSync(path.join(distAssetsDir, jsFile), 'utf8');
+        expect(bundle).not.toContain(ED25519_PKCS8_HEX_PREFIX);
+        expect(bundle).not.toContain(ED25519_PKCS8_B64_PREFIX);
+        expect(bundle).not.toMatch(PEM_PRIV_RX);
+      }
+    }
+    const releaseExePath = path.resolve(
+      repoRoot,
+      'apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe'
+    );
+    if (fs.existsSync(releaseExePath)) {
+      const str = fs.readFileSync(releaseExePath).toString('latin1');
+      expect(str).not.toContain('clipper-manifest-dev');
+      expect(str).not.toContain(ED25519_PKCS8_HEX_PREFIX);
+      expect(str).not.toContain(ED25519_PKCS8_B64_PREFIX);
     }
   });
 
