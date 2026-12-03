@@ -137,6 +137,7 @@ const ALLOWED_HOST_SUFFIXES: &[&str] = &[
     "githubusercontent.com",
     "release-assets.githubusercontent.com",
     "huggingface.co",
+    "hf.co",
 ];
 
 /// Checks if a hostname is permitted strictly under production release rules.
@@ -207,12 +208,23 @@ pub fn validate_download_url(url_str: &str) -> Result<reqwest::Url, NetError> {
 
 /// Creates a hardened `reqwest::Client` with rustls TLS, strict redirect filtering, and timeouts.
 pub fn create_secure_client() -> Result<reqwest::Client, NetError> {
-    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+    #[cfg(debug_assertions)]
+    let allow_loopback = true;
+    #[cfg(not(debug_assertions))]
+    let allow_loopback = false;
+
+    create_secure_client_with_options(allow_loopback)
+}
+
+pub(crate) fn create_secure_client_with_options(
+    allow_loopback: bool,
+) -> Result<reqwest::Client, NetError> {
+    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("Too many redirects (max 5)");
         }
         let target_url = attempt.url().as_str();
-        if let Err(err) = validate_download_url(target_url) {
+        if let Err(err) = validate_download_url_internal(target_url, allow_loopback) {
             return attempt.error(format!("Redirect rejected by security guard: {}", err));
         }
         attempt.follow()
@@ -245,6 +257,10 @@ mod tests {
         assert!(validate_download_url("https://objects.githubusercontent.com/archive.zip").is_ok());
         assert!(validate_download_url(
             "https://huggingface.co/ggerganov/whisper.cpp/raw/main/model.bin"
+        )
+        .is_ok());
+        assert!(validate_download_url(
+            "https://us.aws.cdn.hf.co/repos/ggerganov/whisper.cpp/ggml-base.bin"
         )
         .is_ok());
 

@@ -5,6 +5,11 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevServer } from '../src/dev-server.js';
 import { assertPathOutsideRepo, generateProductionKeyPairs } from '../src/keygen.js';
+import { buildBetaManifestBundle } from '../src/build-beta-manifest.js';
+import {
+  buildUpstreamPinnedManifestView,
+  verifyManifestEntries,
+} from '../src/verify-manifest-urls.js';
 import {
   buildManifest,
   computeSha256,
@@ -194,6 +199,87 @@ describe('Manifest Signer & Dev Server Tools', () => {
       } finally {
         fs.rmSync(cliOutDir, { recursive: true, force: true });
       }
+    } finally {
+      fs.rmSync(externalDir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds channel beta sequence N+1 manifest with mirrors, signed with external key, and verifies URLs/hashes', async () => {
+    const repoRoot = path.resolve(__dirname, '../..');
+    const candidateBase = os.tmpdir().toLowerCase().startsWith(repoRoot.toLowerCase())
+      ? os.homedir()
+      : os.tmpdir();
+    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-beta-manifest-test-'));
+
+    try {
+      const [activeKey] = generateProductionKeyPairs({
+        outDir: externalDir,
+        kids: ['manifest-active'],
+      });
+      expect(activeKey).toBeDefined();
+
+      const artifactPath = path.join(tmpDir, 'test-component.bin');
+      const artifactSha = computeSha256(artifactPath);
+      const artifactSize = fs.statSync(artifactPath).size;
+
+      const prevManifest = path.join(tmpDir, 'prev-manifest.json');
+      fs.writeFileSync(prevManifest, JSON.stringify({ schema: 1, sequence: 7 }));
+
+      const outBundleDir = path.join(tmpDir, 'beta-bundle');
+      const res = await buildBetaManifestBundle({
+        owner: 'testowner',
+        prevManifestPath: prevManifest,
+        keyPath: activeKey!.privPath,
+        kid: 'manifest-active',
+        outDir: outBundleDir,
+        componentOverrides: [
+          {
+            component: 'yt-dlp',
+            version: '2026.10.26',
+            platform: 'windows-x86_64',
+            url: `${devServer.url}/test-component.bin`,
+            mirrors: [`${devServer.url}/test-component.bin`],
+            size_bytes: artifactSize,
+            sha256: artifactSha,
+            archive: 'none',
+            files: [],
+            min_app_version: '0.1.0-beta.1',
+            rollout_percent: 100,
+          },
+        ],
+      });
+
+      expect(res.sequence).toBe(8);
+      const builtManifest = JSON.parse(fs.readFileSync(res.manifestPath, 'utf8'));
+      expect(builtManifest.channel).toBe('beta');
+      expect(builtManifest.sequence).toBe(8);
+      expect(builtManifest.components[0].mirrors).toEqual([`${devServer.url}/test-component.bin`]);
+
+      const sigJson = JSON.parse(fs.readFileSync(res.sigPath, 'utf8'));
+      expect(sigJson.kid).toBe('manifest-active');
+      expect(fs.existsSync(res.instructionsPath)).toBe(true);
+
+      const urlResults = await verifyManifestEntries(builtManifest, { headOnly: false });
+      expect(urlResults.length).toBe(1);
+      expect(urlResults[0]!.ok).toBe(true);
+      expect(urlResults[0]!.sha256).toBe(artifactSha);
+
+      // Tampered URL / wrong_content mode fails verification
+      const badManifest = {
+        ...builtManifest,
+        components: [
+          {
+            ...builtManifest.components[0],
+            url: `${devServer.url}/test-component.bin?test_mode=wrong_content`,
+          },
+        ],
+      };
+      const badResults = await verifyManifestEntries(badManifest, { headOnly: false });
+      expect(badResults[0]!.ok).toBe(false);
+
+      const pinnedView = buildUpstreamPinnedManifestView();
+      expect(pinnedView.components.some((c) => c.component === 'yt-dlp')).toBe(true);
+      expect(pinnedView.components.some((c) => c.component === 'ggml-small-q5_1.bin')).toBe(true);
     } finally {
       fs.rmSync(externalDir, { recursive: true, force: true });
     }

@@ -50,5 +50,29 @@ fn main() {
         active_pub
     );
     println!("cargo:rustc-env=CLIPPER_MANIFEST_NEXT_PUB_HEX={}", next_pub);
+
+    // Release manifest URL (owner config placeholder or explicit URL override)
+    println!("cargo:rerun-if-env-changed=CLIPPER_MANIFEST_OWNER");
+    println!("cargo:rerun-if-env-changed=CLIPPER_PRODUCTION_MANIFEST_URL");
+    let owner = std::env::var("CLIPPER_MANIFEST_OWNER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "mdwipasha".to_string());
+    let prod_manifest_url = std::env::var("CLIPPER_PRODUCTION_MANIFEST_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "https://github.com/{}/clipper-helper-releases/releases/download/manifest-beta/manifest.json",
+                owner
+            )
+        });
+    println!(
+        "cargo:rustc-env=CLIPPER_PRODUCTION_MANIFEST_URL={}",
+        prod_manifest_url
+    );
+
     tauri_build::build();
 }

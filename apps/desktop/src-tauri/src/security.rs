@@ -958,6 +958,51 @@ pub fn resolve_component_path_with_root(
     Ok(target)
 }
 
+/// Resolves an allowlisted two-segment executable path inside a versioned component directory
+/// (specifically upstream `whisper-bin-x64.zip` layout `bin/whisper-cli/<version>/Release/whisper-cli.exe`).
+pub fn resolve_component_nested_exe_with_root(
+    root: &Path,
+    component: &str,
+    version: &str,
+    subdir: &str,
+    exe: &str,
+) -> Result<PathBuf, SecurityError> {
+    if component != "whisper-cli" || !subdir.eq_ignore_ascii_case("Release") {
+        return Err(SecurityError::ComponentNotAllowlisted(format!(
+            "{}/{}/{}",
+            component, subdir, exe
+        )));
+    }
+    if !is_valid_component_and_exe(component, exe) {
+        return Err(SecurityError::ComponentNotAllowlisted(format!(
+            "{}/{}",
+            component, exe
+        )));
+    }
+    validate_path_segment(component)?;
+    validate_path_segment(version)?;
+    validate_path_segment(subdir)?;
+    validate_path_segment(exe)?;
+
+    let base_ver = resolve_component_path_with_root(root, component, version, exe)?;
+    let target = base_ver.parent().unwrap_or(root).join(subdir).join(exe);
+    if target.exists() {
+        let canonical_root = dunce::canonicalize(root)
+            .map_err(|e| SecurityError::RootResolutionFailed(e.to_string()))?;
+        let canonical_target = dunce::canonicalize(&target)
+            .map_err(|e| SecurityError::BoundaryEscape(e.to_string()))?;
+        let norm_target = canonical_target.to_string_lossy().to_lowercase();
+        let norm_root = canonical_root.to_string_lossy().to_lowercase();
+        if !norm_target.starts_with(&norm_root) {
+            return Err(SecurityError::BoundaryEscape(format!(
+                "Nested component path escapes root '{}'",
+                canonical_root.display()
+            )));
+        }
+    }
+    Ok(target)
+}
+
 /// Resolves a speech model file against the default workspace root.
 pub fn resolve_model_path(file: &str) -> Result<PathBuf, SecurityError> {
     let root = get_workspace_root()?;

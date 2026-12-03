@@ -15,7 +15,10 @@ use specta::Type;
 use tokio_util::sync::CancellationToken;
 
 use crate::manifest::{self, ComponentManifest, ComponentManifestEntry, ManifestPublicKey};
-use crate::net::{create_secure_client, map_reqwest_error, validate_download_url, NetError};
+use crate::net::{
+    create_secure_client, create_secure_client_with_options, map_reqwest_error,
+    validate_download_url, validate_download_url_internal, NetError,
+};
 use crate::security;
 
 /// Lock tracking in-progress downloads to prevent duplicate concurrent transfers of the same component.
@@ -55,21 +58,38 @@ pub fn calculate_extracted_size(entry: &ComponentManifestEntry) -> u64 {
     }
 }
 
-/// Downloads and verifies a component file or archive against its manifest entry.
-///
-/// Features:
-/// - Pre-flight disk space check (download size + extracted size).
-/// - Resumable via `.part` file + Range + If-Range headers with prefix hash verification.
-/// - Incremental streaming SHA-256 calculation.
-/// - Strict size bounds (aborts if body exceeds declared size).
-/// - Concurrency lock per component.
-/// - Progress events with EWMA smoothed rate and ETA per PROGRESS_AND_ETA §4–§5.
-/// - 2-second synthetic heartbeat.
+/// Downloads and verifies a component file or archive against its manifest entry
+/// (trying primary `entry.url` then `entry.mirrors` on transient HTTP/network failures).
 pub async fn download_and_verify_component<F>(
     entry: &ComponentManifestEntry,
     dest_path: &Path,
     on_progress: F,
     cancel_token: Option<&CancellationToken>,
+) -> Result<(), NetError>
+where
+    F: Fn(DownloadProgress) + Send + Sync + 'static,
+{
+    #[cfg(debug_assertions)]
+    let allow_loopback = true;
+    #[cfg(not(debug_assertions))]
+    let allow_loopback = false;
+
+    download_and_verify_component_internal(
+        entry,
+        dest_path,
+        on_progress,
+        cancel_token,
+        allow_loopback,
+    )
+    .await
+}
+
+async fn download_and_verify_component_internal<F>(
+    entry: &ComponentManifestEntry,
+    dest_path: &Path,
+    on_progress: F,
+    cancel_token: Option<&CancellationToken>,
+    allow_loopback: bool,
 ) -> Result<(), NetError>
 where
     F: Fn(DownloadProgress) + Send + Sync + 'static,
@@ -95,8 +115,12 @@ where
     }
     let _guard = LockGuard(entry.component.clone());
 
-    // 2. Validate URL
-    let download_url = validate_download_url(&entry.url)?;
+    // 2. Validate primary URL and all fallback mirrors up front
+    let mut candidate_urls = Vec::with_capacity(1 + entry.mirrors.len());
+    candidate_urls.push(validate_download_url_internal(&entry.url, allow_loopback)?);
+    for mirror in &entry.mirrors {
+        candidate_urls.push(validate_download_url_internal(mirror, allow_loopback)?);
+    }
 
     // 3. Pre-flight disk space check (downloaded size + extracted size)
     let required_space = entry
@@ -165,47 +189,77 @@ where
         }
     }
 
-    // 5. Build request with retry & Range
-    let client = create_secure_client()?;
-    let mut file: File;
-    let mut completed_bytes: u64;
+    // 5. Build request with retry, Range resume, and ordered mirror fallback
+    let client = create_secure_client_with_options(allow_loopback)?;
+    let mut response_opt = None;
+    let mut last_err: Option<NetError> = None;
 
-    let mut attempts = 0;
-    let mut res_response = None;
+    for candidate_url in &candidate_urls {
+        let mut attempts = 0;
+        let mut got_response = None;
+        let mut candidate_err: Option<NetError> = None;
 
-    while attempts < 3 {
-        attempts += 1;
-        let mut req = client.get(download_url.clone());
+        while attempts < 3 {
+            attempts += 1;
+            let mut req = client.get(candidate_url.clone());
 
-        if existing_len > 0 {
-            req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
-            if let Some(ref et) = saved_etag {
-                req = req.header(reqwest::header::IF_RANGE, et.clone());
+            if existing_len > 0 {
+                req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
+                if let Some(ref et) = saved_etag {
+                    req = req.header(reqwest::header::IF_RANGE, et.clone());
+                }
+            }
+
+            match req.send().await {
+                Ok(resp) => {
+                    if resp.status().is_server_error() && attempts < 3 {
+                        tokio::time::sleep(Duration::from_millis(500 * (1 << (attempts - 1))))
+                            .await;
+                        continue;
+                    }
+                    got_response = Some(resp);
+                    break;
+                }
+                Err(e) => {
+                    if attempts < 3 {
+                        tokio::time::sleep(Duration::from_millis(500 * (1 << (attempts - 1))))
+                            .await;
+                        continue;
+                    }
+                    candidate_err = Some(map_reqwest_error(e));
+                }
             }
         }
 
-        match req.send().await {
-            Ok(resp) => {
-                if resp.status().is_server_error() && attempts < 3 {
-                    tokio::time::sleep(Duration::from_millis(500 * (1 << (attempts - 1)))).await;
-                    continue;
-                }
-                res_response = Some(resp);
+        if let Some(resp) = got_response {
+            let st = resp.status();
+            if st == reqwest::StatusCode::PARTIAL_CONTENT || st.is_success() {
+                response_opt = Some(resp);
                 break;
             }
-            Err(e) => {
-                if attempts < 3 {
-                    tokio::time::sleep(Duration::from_millis(500 * (1 << (attempts - 1)))).await;
-                    continue;
-                }
-                return Err(map_reqwest_error(e));
-            }
+            candidate_err = Some(NetError::HttpError(st.as_u16(), st.to_string()));
+        }
+
+        if let Some(err) = candidate_err {
+            tracing::warn!(
+                "Component download source {} failed ({}); trying next mirror if configured",
+                candidate_url.host_str().unwrap_or("<host>"),
+                err
+            );
+            last_err = Some(err);
         }
     }
 
-    let response =
-        res_response.ok_or_else(|| NetError::Offline("Failed after 3 attempts".to_string()))?;
+    let response = match response_opt {
+        Some(resp) => resp,
+        None => {
+            return Err(last_err
+                .unwrap_or_else(|| NetError::Offline("All download sources failed".to_string())))
+        }
+    };
     let status = response.status();
+    let mut file: File;
+    let mut completed_bytes: u64;
 
     if status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0 {
         // Resuming: open in append mode
@@ -426,4 +480,264 @@ pub async fn fetch_and_verify_manifest(
         },
         other => NetError::ManifestInvalid(other.to_string()),
     })
+}
+
+#[cfg(test)]
+async fn fetch_and_verify_manifest_internal(
+    manifest_url: &str,
+    sig_url: &str,
+    app_version: &str,
+    store: &crate::store::LocalStore,
+    extra_keys: Option<&[ManifestPublicKey]>,
+    allow_loopback: bool,
+) -> Result<ComponentManifest, NetError> {
+    let client = create_secure_client_with_options(allow_loopback)?;
+    let valid_manifest_url = validate_download_url_internal(manifest_url, allow_loopback)?;
+    let valid_sig_url = validate_download_url_internal(sig_url, allow_loopback)?;
+
+    let manifest_resp = client
+        .get(valid_manifest_url)
+        .send()
+        .await
+        .map_err(map_reqwest_error)?;
+    if !manifest_resp.status().is_success() {
+        return Err(NetError::HttpError(
+            manifest_resp.status().as_u16(),
+            manifest_resp.status().to_string(),
+        ));
+    }
+    let manifest_bytes = manifest_resp.bytes().await.map_err(map_reqwest_error)?;
+
+    let sig_resp = client
+        .get(valid_sig_url)
+        .send()
+        .await
+        .map_err(map_reqwest_error)?;
+    if !sig_resp.status().is_success() {
+        return Err(NetError::HttpError(
+            sig_resp.status().as_u16(),
+            sig_resp.status().to_string(),
+        ));
+    }
+    let sig_bytes = sig_resp.bytes().await.map_err(map_reqwest_error)?;
+
+    manifest::verify_and_accept_manifest(
+        &manifest_bytes,
+        &sig_bytes,
+        app_version,
+        store,
+        extra_keys,
+    )
+    .map_err(|e| match e {
+        manifest::ManifestError::SequenceRollback {
+            received,
+            last_accepted,
+        } => NetError::ManifestStale {
+            received,
+            floor: last_accepted,
+        },
+        other => NetError::ManifestInvalid(other.to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::ArchiveLimits;
+    use crate::capabilities::{CapabilityReport, CapabilityStatus};
+    use crate::installer::{install_verified_artifact_with_options, InUseRegistry};
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::io::{BufRead, BufReader, Write as IoWrite};
+    use std::process::{Child, Command, Stdio};
+
+    struct StaticServerGuard {
+        child: Child,
+        url: String,
+    }
+
+    impl StaticServerGuard {
+        fn start(root_dir: &Path) -> Self {
+            let script =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tools/src/dev-server.js");
+            let script = dunce::canonicalize(&script).expect("canonicalize dev-server.js");
+            let mut child = Command::new("node")
+                .arg(script)
+                .arg("--port")
+                .arg("0")
+                .arg("--root")
+                .arg(root_dir)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("spawn dev-server.js");
+            let stdout = child.stdout.take().expect("capture stdout");
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read SERVER_READY");
+            let url = line
+                .strip_prefix("SERVER_READY: ")
+                .expect("SERVER_READY line")
+                .trim()
+                .to_string();
+            Self { child, url }
+        }
+    }
+
+    impl Drop for StaticServerGuard {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_release_profile_sign_host_fetch_verify_install_pipeline() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let host_dir = tmp.path().join("host");
+        let ws_root = tmp.path().join("ws");
+        std::fs::create_dir_all(&host_dir).unwrap();
+        std::fs::create_dir_all(&ws_root).unwrap();
+
+        // Build deterministic component ZIP archive (e.g. qjs-bundle.zip)
+        let zip_path = host_dir.join("qjs-mirror.zip");
+        let bin_bytes = b"MZ-beta0-mirror-verified-payload";
+        let bin_sha = hex::encode(Sha256::digest(bin_bytes));
+        {
+            let file = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("qjs.exe", opts).unwrap();
+            zw.write_all(bin_bytes).unwrap();
+            zw.finish().unwrap();
+        }
+        let zip_bytes = std::fs::read(&zip_path).unwrap();
+        let zip_sha = hex::encode(Sha256::digest(&zip_bytes));
+
+        let server = StaticServerGuard::start(&host_dir);
+        let missing_primary_url = format!("{}/missing-upstream-qjs.zip", server.url);
+        let working_mirror_url = format!("{}/qjs-mirror.zip", server.url);
+
+        // Sign channel="beta" manifest with a production-style keypair
+        let signing_key = SigningKey::from_bytes(&[0x55u8; 32]);
+        let pub_hex = hex::encode(signing_key.verifying_key().as_bytes());
+        let test_keys = [ManifestPublicKey {
+            kid: "manifest-active-rel-e2e",
+            public_key_hex: Box::leak(pub_hex.into_boxed_str()),
+        }];
+
+        let manifest_obj = serde_json::json!({
+            "schema": 1,
+            "sequence": 42,
+            "generated_at": "2026-12-03T12:00:00Z",
+            "channel": "beta",
+            "components": [
+                {
+                    "component": "qjs",
+                    "version": "v0.18.0",
+                    "platform": "windows-x86_64",
+                    "url": missing_primary_url,
+                    "mirrors": [working_mirror_url],
+                    "size_bytes": zip_bytes.len() as u64,
+                    "sha256": zip_sha,
+                    "archive": "zip",
+                    "files": [
+                        {
+                            "path": "qjs.exe",
+                            "sha256": bin_sha,
+                            "size_bytes": bin_bytes.len() as u64
+                        }
+                    ],
+                    "min_app_version": "0.1.0-beta.1",
+                    "max_app_version": null,
+                    "rollout_percent": 100
+                }
+            ]
+        });
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest_obj).unwrap();
+        let sig_hex = hex::encode(signing_key.sign(&manifest_bytes).to_bytes());
+        let sig_bytes = format!(
+            r#"{{"kid":"manifest-active-rel-e2e","signature":"{}"}}"#,
+            sig_hex
+        );
+
+        let manifest_file = host_dir.join("manifest.json");
+        let sig_file = host_dir.join("manifest.json.sig");
+        std::fs::write(&manifest_file, &manifest_bytes).unwrap();
+        std::fs::write(&sig_file, sig_bytes).unwrap();
+
+        let store = crate::store::LocalStore::open(&ws_root.join("clipper.db")).unwrap();
+
+        // In release builds, public validate_download_url refuses plain HTTP loopback URLs.
+        #[cfg(not(debug_assertions))]
+        assert!(matches!(
+            validate_download_url(&format!("{}/manifest.json", server.url)),
+            Err(NetError::HttpsRequired(_))
+        ));
+
+        // 1. Fetch + verify manifest via static host
+        let manifest = fetch_and_verify_manifest_internal(
+            &format!("{}/manifest.json", server.url),
+            &format!("{}/manifest.json.sig", server.url),
+            "0.1.0-beta.1",
+            &store,
+            Some(&test_keys),
+            true,
+        )
+        .await
+        .expect("fetch & verify beta manifest");
+        assert_eq!(manifest.channel, "beta");
+        assert_eq!(manifest.sequence, 42);
+        assert_eq!(store.get_manifest_sequence().unwrap(), 42);
+
+        // 2. Download with automatic fallback from 404 primary URL -> mirror URL
+        let dl_dest = ws_root.join("downloads").join("qjs.zip");
+        download_and_verify_component_internal(
+            &manifest.components[0],
+            &dl_dest,
+            |_| {},
+            None,
+            true,
+        )
+        .await
+        .expect("mirror fallback download and SHA-256 verification");
+        assert!(dl_dest.is_file());
+
+        // 3. Extract + promote + persist installed component
+        let in_use = InUseRegistry::default();
+        let outcome = install_verified_artifact_with_options(
+            &ws_root,
+            &store,
+            &in_use,
+            &manifest.components[0],
+            manifest.sequence,
+            &dl_dest,
+            &ArchiveLimits::default(),
+            Some(500_000_000),
+            Some(|comp: String, _dir: PathBuf, ver: String| {
+                Box::pin(async move {
+                    Ok(CapabilityReport {
+                        component: comp,
+                        version: ver,
+                        mode: "strict".to_string(),
+                        status: CapabilityStatus::Pass,
+                        checked_at: 1,
+                        reported_version: Some("v0.18.0".into()),
+                        reasons: vec![],
+                        warnings: vec![],
+                        ffmpeg: None,
+                    })
+                })
+            }),
+        )
+        .await
+        .expect("install component cleanly");
+
+        assert!(ws_root.join("bin/qjs/v0.18.0/qjs.exe").is_file());
+        assert_eq!(
+            store.get_current_component("qjs").unwrap().unwrap().version,
+            "v0.18.0"
+        );
+        assert!(outcome.install_path.join("install.json").is_file());
+    }
 }

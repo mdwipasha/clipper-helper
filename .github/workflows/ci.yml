@@ -240,6 +240,9 @@ jobs:
       - name: Fetch & Verify Pinned Real Components
         run: node tools/src/fetch-pinned-components.js --skip-models
 
+      - name: Verify Upstream Pinned Component URLs Reachable
+        run: node tools/src/verify-manifest-urls.js --upstream-pinned --head-only
+
       - name: Real-Binary Capability Tests (SidecarSupervisor)
         env:
           CLIPPER_REQUIRE_REAL_COMPONENTS: '1'

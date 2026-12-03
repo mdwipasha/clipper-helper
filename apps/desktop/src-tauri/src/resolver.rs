@@ -548,12 +548,30 @@ impl ComponentResolver {
             }));
         }
 
-        let path = security::resolve_component_path_with_root(
+        let direct_path = security::resolve_component_path_with_root(
             &self.ws_root,
             component,
             &row.version,
             exe,
         )?;
+        let path = if direct_path.is_file() {
+            direct_path
+        } else if component == "whisper-cli" && exe.eq_ignore_ascii_case("whisper-cli.exe") {
+            let nested = security::resolve_component_nested_exe_with_root(
+                &self.ws_root,
+                component,
+                &row.version,
+                "Release",
+                exe,
+            )?;
+            if nested.is_file() {
+                nested
+            } else {
+                direct_path
+            }
+        } else {
+            direct_path
+        };
         if !path.is_file() {
             return Err(ResolverError::Missing(ComponentMissingAdvice {
                 code: "E_COMPONENT_MISSING".to_string(),

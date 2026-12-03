@@ -52,8 +52,7 @@ use crate::store::{
 use crate::thumbnails::{self, ThumbnailError, ThumbnailManifest};
 use crate::WorkspaceState;
 
-pub const DEFAULT_PRODUCTION_MANIFEST_URL: &str =
-    "https://cdn.clipperhelper.com/manifests/windows-x86_64.json";
+pub const DEFAULT_PRODUCTION_MANIFEST_URL: &str = env!("CLIPPER_PRODUCTION_MANIFEST_URL");
 
 /// Managed state caching the latest verified component manifest in production commands.
 #[derive(Default, Clone)]
@@ -398,7 +397,13 @@ fn resolve_manifest_urls(override_url: Option<&str>) -> ManifestUrlConfig {
     #[cfg(not(debug_assertions))]
     let url = {
         let _ = override_url;
-        DEFAULT_PRODUCTION_MANIFEST_URL.to_string()
+        // Release builds allow an HTTPS allowlisted CLIPPER_MANIFEST_URL override (for staging/forks);
+        // UI override remains disabled and non-HTTPS / unallowlisted URLs fall back cleanly.
+        std::env::var("CLIPPER_MANIFEST_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && crate::net::validate_download_url(s).is_ok())
+            .unwrap_or_else(|| DEFAULT_PRODUCTION_MANIFEST_URL.to_string())
     };
 
     let sig_url = if url.ends_with(".sig") {
