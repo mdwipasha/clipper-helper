@@ -13,7 +13,7 @@ import {
 import { formatDurationHms } from '../utils/format';
 import { ErrorBanner, ErrorBannerAction, toErrorBannerModel } from './ErrorBanner';
 
-export type NavTab = 'home' | 'components' | 'diagnostics' | 'settings';
+export type NavTab = 'home' | 'components' | 'diagnostics' | 'settings' | 'about';
 
 interface HomeViewProps {
   locale: SupportedLocale;
@@ -115,6 +115,7 @@ export function HomeView({
 
   const runProbe = useCallback(
     async (rawInput: string) => {
+      if (!allReady) return;
       const trimmed = rawInput.trim();
       if (!trimmed) return;
 
@@ -157,7 +158,7 @@ export function HomeView({
         setIsProbing(false);
       }
     },
-    [loadRecentProjects]
+    [allReady, loadRecentProjects]
   );
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -252,6 +253,30 @@ export function HomeView({
           </p>
         </div>
 
+        {!allReady && (
+          <div
+            data-testid="home-components-gate"
+            className="bg-amber-950/60 border border-amber-700/80 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-amber-200">
+                {t('home.componentsGateTitle', undefined, locale)}
+              </div>
+              <p className="text-xs text-amber-100/90 leading-relaxed">
+                {t('home.componentsGateBody', undefined, locale)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('components')}
+              data-testid="home-gate-components-btn"
+              className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold px-3.5 py-2 rounded-lg transition shrink-0"
+            >
+              {t('home.componentsGateButton', undefined, locale)}
+            </button>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-3">
           <label htmlFor="youtube-url-input" className="block text-xs font-medium text-slate-300">
             {t('home.urlLabel', undefined, locale)}
@@ -264,12 +289,12 @@ export function HomeView({
               onChange={(e) => setUrlInput(e.target.value)}
               onPaste={handlePaste}
               placeholder={t('home.urlPlaceholder', undefined, locale)}
-              disabled={isProbing}
+              disabled={isProbing || !allReady}
               className="flex-1 bg-slate-950/90 border border-slate-700 focus:border-indigo-500 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder-slate-500 outline-none disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={isProbing || !urlInput.trim()}
+              disabled={isProbing || !allReady || !urlInput.trim()}
               className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-2 rounded-lg transition"
             >
               {isProbing
@@ -387,8 +412,9 @@ export function HomeView({
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="button"
+                disabled={!allReady}
                 onClick={() => onOpenProject?.(probeResult.project)}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-4 py-2 rounded-lg transition"
+                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium px-4 py-2 rounded-lg transition"
               >
                 {t('home.nextButton', undefined, locale)}
               </button>
@@ -468,7 +494,7 @@ export function HomeView({
                         <button
                           type="button"
                           data-testid={`retry-interrupted-${proj.id}`}
-                          disabled={retryingJobId === latestJob.id}
+                          disabled={!allReady || retryingJobId === latestJob.id}
                           onClick={() => void handleRetryInterruptedProject(proj, latestJob.id)}
                           className="bg-amber-600 hover:bg-amber-500 text-slate-950 text-xs font-semibold px-2.5 py-1 rounded transition disabled:opacity-50"
                         >

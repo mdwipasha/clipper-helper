@@ -16,6 +16,7 @@ interface SettingsViewProps {
   settings: SettingsOverview | null;
   onUpdated: (next: SettingsOverview) => void;
   onOpenDiagnostics: () => void;
+  onOpenFirstRunNotice?: () => void;
 }
 
 const SPEED_HINT_KEYS: Record<string, string> = {
@@ -31,6 +32,7 @@ export function SettingsView({
   settings,
   onUpdated,
   onOpenDiagnostics,
+  onOpenFirstRunNotice,
 }: SettingsViewProps) {
   const [busy, setBusy] = useState(false);
   const [cmdError, setCmdError] = useState<AppCommandError | null>(null);
@@ -48,6 +50,7 @@ export function SettingsView({
         language: patch.language ?? null,
         speech_model_selection: patch.speech_model_selection ?? null,
         dismiss_speech_downgrade: patch.dismiss_speech_downgrade ?? null,
+        first_run_notice_accepted: null,
       });
       if (res.status === 'ok') {
         onUpdated(res.data);
@@ -246,6 +249,26 @@ export function SettingsView({
           <div className="text-indigo-200 bg-indigo-950/50 border border-indigo-700/70 rounded p-2.5">
             {t('components.restartWarning', { path: dataRootOutcome.new_root_redacted }, locale)}
           </div>
+        )}
+      </div>
+
+      {/* Re-readable First-Run Notice */}
+      <div className="bg-slate-900/70 border border-slate-700/70 rounded-xl p-5 text-xs space-y-2.5">
+        <h3 className="text-sm font-semibold text-white">
+          {t('settings.firstRunNoticeTitle', undefined, locale)}
+        </h3>
+        <p className="text-slate-300 leading-relaxed">
+          {t('settings.firstRunNoticeBody', undefined, locale)}
+        </p>
+        {onOpenFirstRunNotice && (
+          <button
+            type="button"
+            onClick={onOpenFirstRunNotice}
+            data-testid="settings-open-first-run-notice-btn"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-3 py-1.5 rounded text-xs transition"
+          >
+            {t('settings.openFirstRunNotice', undefined, locale)}
+          </button>
         )}
       </div>
     </section>

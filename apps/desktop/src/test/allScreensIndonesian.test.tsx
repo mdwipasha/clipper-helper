@@ -4,11 +4,13 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { AboutView } from '../components/AboutView';
 import { ComponentsView } from '../components/ComponentsView';
 import { DiagnosticsView } from '../components/DiagnosticsView';
 import { EditorCaptionPanel } from '../components/EditorCaptionPanel';
 import { EditorView } from '../components/EditorView';
 import { ExportPanel } from '../components/ExportPanel';
+import { FirstRunNoticeModal } from '../components/FirstRunNoticeModal';
 import { HomeView } from '../components/HomeView';
 import { RangePickerView } from '../components/RangePickerView';
 import { SettingsView } from '../components/SettingsView';
@@ -61,6 +63,8 @@ vi.mock('../ipc/bindings', async () => {
       getCrashRecoveryStatus: vi.fn(),
       getComponentsOverview: vi.fn(),
       getSettingsOverview: vi.fn(),
+      getAboutInfo: vi.fn(),
+      openBetaGuide: vi.fn(),
       fetchComponentsManifest: vi.fn(),
       listRecentProjects: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
       listJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
@@ -369,6 +373,7 @@ function makeSettings(): SettingsOverview {
     data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
     is_default_data_root: true,
     is_onedrive: false,
+    first_run_notice_accepted: true,
   };
 }
 
@@ -401,6 +406,34 @@ describe('All top-level screens render Indonesian by default with zero English l
     vi.mocked(commands.getSettingsOverview).mockResolvedValue({
       status: 'ok',
       data: makeSettings(),
+    });
+    vi.mocked(commands.getAboutInfo).mockResolvedValue({
+      status: 'ok',
+      data: {
+        app_name: 'ClipperHelper',
+        version: '0.1.0-beta.1',
+        build_id: 'beta0test',
+        platform: 'windows',
+        data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+        is_default_data_root: true,
+        beta_guide_url:
+          'https://github.com/mdwipasha/clipper-helper/blob/main/docs/qa/BETA_GUIDE_ID.md',
+        manifest_url:
+          'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json',
+        ffmpeg_source_info: 'Build FFmpeg LGPLv3 terkelola.',
+        ffmpeg_override_active: false,
+        ffmpeg_override_path_redacted: null,
+        third_party_notices: 'FFmpeg (LGPLv3) - yt-dlp (Unlicense) - whisper.cpp (MIT)',
+        components: [
+          {
+            component: 'ffmpeg',
+            kind: 'bin',
+            version: 'n9.0.2',
+            status: 'installed',
+            active_source: 'managed',
+          },
+        ],
+      },
     });
     vi.mocked(commands.fetchComponentsManifest).mockResolvedValue({
       status: 'error',
@@ -520,6 +553,22 @@ describe('All top-level screens render Indonesian by default with zero English l
     );
     assertNoEnglishUiText(settings.container, 'SettingsView');
     settings.unmount();
+
+    const about = render(<AboutView locale="id" />);
+    await waitFor(() => expect(screen.getByTestId('about-view')).toBeInTheDocument());
+    assertNoEnglishUiText(about.container, 'AboutView');
+    about.unmount();
+
+    const modal = render(
+      <FirstRunNoticeModal
+        locale="id"
+        isFirstRunBlocking={true}
+        isSaving={false}
+        onAcknowledge={vi.fn()}
+      />
+    );
+    assertNoEnglishUiText(modal.container, 'FirstRunNoticeModal');
+    modal.unmount();
   });
 
   it('renders RangePicker, Editor, Captions (Bersih/Tebal/Kotak + ETA), and ExportPanel in Indonesian', async () => {

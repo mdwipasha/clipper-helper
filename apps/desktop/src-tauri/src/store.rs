@@ -1258,6 +1258,7 @@ impl LocalStore {
             "caption_last_dtw_ratio",
             "caption_last_timing_mix",
             "caption_recent_runs",
+            "first_run_notice_accepted",
         ];
 
         let conn = self.lock_conn()?;

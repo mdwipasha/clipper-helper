@@ -72,6 +72,7 @@ vi.mock('../ipc/bindings', async () => {
           data_root_redacted: 'C:\\DataRoot\\ClipperHelper',
           is_default_data_root: true,
           is_onedrive: false,
+          first_run_notice_accepted: true,
         },
       }),
       startExportJob: vi.fn(),

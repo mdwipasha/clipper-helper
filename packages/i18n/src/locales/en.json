@@ -10,7 +10,8 @@
     "home": "Home",
     "components": "Components",
     "diagnostics": "Diagnostics",
-    "settings": "Settings"
+    "settings": "Settings",
+    "about": "About"
   },
   "stage": {
     "probe": "Checking video link…",
@@ -44,6 +45,9 @@
     "subtitle": "Paste a YouTube video link to inspect metadata before selecting clip ranges.",
     "componentsReady": "Core components are ready.",
     "componentsMissing": "Some required components are not installed yet.",
+    "componentsGateTitle": "Install components first",
+    "componentsGateBody": "Core components (yt-dlp, qjs, FFmpeg, Whisper, and speech model) must be installed and verified before checking links or downloading videos.",
+    "componentsGateButton": "Open Components",
     "goComponents": "Manage Components",
     "goDiagnostics": "Open Diagnostics",
     "goSettings": "Model & Encoder Settings",
@@ -158,6 +162,9 @@
     "fingerprintVerified": "verified",
     "fingerprintUntested": "tested on first export",
     "windowsNHint": "Windows N/KN edition detected: install Media Feature Pack if Media Foundation encoder is needed.",
+    "firstRunNoticeTitle": "First-Run Notice & Usage Terms",
+    "firstRunNoticeBody": "Review content permission rules, local YouTube downloads, and what Diagnostics copies.",
+    "openFirstRunNotice": "Read First-Run Notice",
     "closeButton": "Close"
   },
   "err": {
@@ -601,5 +608,41 @@
       "accuratePreviewClose": "Close preview",
       "accuratePreviewTitle": "FFmpeg/ASS accurate preview (5s)"
     }
+  },
+  "firstRun": {
+    "title": "Welcome to ClipperHelper (Beta 0)",
+    "intro": "Before using this app, please read and acknowledge these three points:",
+    "rightsTitle": "1. Use only content you are authorized to use",
+    "rightsBody": "Only process videos you own or official campaign material you have permission to repurpose.",
+    "localDownloadTitle": "2. YouTube downloads happen locally on your PC",
+    "localDownloadBody": "ClipperHelper downloads clip ranges directly from YouTube on this PC using your own internet connection. Media and transcripts stay on your machine.",
+    "diagnosticsTitle": "3. What Diagnostics copies",
+    "diagnosticsBody": "Nothing is ever sent automatically. When you click Copy report in Diagnostics, it copies version info, component status, non-sensitive settings, and log snippets redacted of usernames, tokens, emails, and full URLs.",
+    "rereadHint": "You can re-read this notice at any time in Settings.",
+    "acceptButton": "I understand",
+    "savingButton": "Saving…",
+    "closeButton": "Close"
+  },
+  "about": {
+    "title": "About ClipperHelper",
+    "subtitle": "Version details, installed component versions, Beta guide, FFmpeg LGPLv3 info, and third-party notices.",
+    "copyVersionInfo": "Copy version info",
+    "copiedVersionInfo": "Version info copied",
+    "versionLabel": "Version",
+    "buildIdLabel": "Build ID",
+    "platformLabel": "Platform",
+    "dataLocationLabel": "Data Location",
+    "dataLocationDefaultTag": "(default)",
+    "dataLocationCustomTag": "(custom)",
+    "betaGuideLabel": "Beta Guide",
+    "openBetaGuide": "Open Beta Guide",
+    "componentsTitle": "Installed Component Versions",
+    "componentMissing": "Not installed",
+    "ffmpegTitle": "FFmpeg Source & Replacement Info (LGPLv3)",
+    "ffmpegCustomActive": "Custom FFmpeg override active: {path}",
+    "ffmpegManagedActive": "Using managed LGPLv3 shared FFmpeg build (set CLIPPER_FFMPEG_PATH to replace).",
+    "noticesTitle": "Third-Party Notices (THIRD_PARTY_NOTICES)",
+    "loading": "Loading app information…",
+    "openBetaGuideFailed": "Could not open browser: {detail}"
   }
 }

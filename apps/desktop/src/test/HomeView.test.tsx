@@ -2,7 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomeView } from '../components/HomeView';
-import { AppCommandError, commands, ProbeProjectResponse, ProjectRecord } from '../ipc/bindings';
+import {
+  AppCommandError,
+  commands,
+  ComponentsOverview,
+  ProbeProjectResponse,
+  ProjectRecord,
+} from '../ipc/bindings';
 
 vi.mock('../ipc/bindings', async () => {
   const actual = await vi.importActual<typeof import('../ipc/bindings')>('../ipc/bindings');
@@ -73,6 +79,60 @@ function buildProbeResponse(overrides?: Partial<ProbeProjectResponse>): ProbePro
   };
 }
 
+function buildReadyOverview(): ComponentsOverview {
+  const names = ['yt-dlp', 'qjs', 'ffmpeg', 'whisper-cli', 'ggml-base.bin'];
+  return {
+    diagnostics: {
+      custom_ffmpeg: {
+        enabled: false,
+        configured_path: null,
+        redacted_path: null,
+        warning_flag: false,
+        warning_message: null,
+        warnings: [],
+        file_present: false,
+        fallback_active: false,
+        capability_report: null,
+      },
+      pending_deferred_deletes: 0,
+      components: names.map((name) => ({
+        component: name,
+        kind: name.startsWith('ggml-') ? 'model' : 'bin',
+        current_version: '1.0.0',
+        previous_version: null,
+        active_source: 'managed',
+        active_path: `bin/${name}`,
+        versions: [],
+        missing_advice: null,
+      })),
+    },
+    required_components: names,
+    manifest: null,
+    manifest_url_config: {
+      url: 'https://example.invalid/manifest.json',
+      sig_url: 'https://example.invalid/manifest.json.sig',
+      can_override_in_ui: false,
+    },
+    disk_space: {
+      available_bytes: 20_000_000_000,
+      required_bytes: 1_000_000_000,
+      sufficient: true,
+      data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+      is_default_data_root: true,
+      is_onedrive: false,
+    },
+    speech_model: {
+      active_model: 'base',
+      recommended_model: 'base',
+      is_user_override: false,
+      downgrade_suggested: false,
+      suggested_lighter_model: null,
+      consecutive_slow_runs: 0,
+      options: [],
+    },
+  };
+}
+
 describe('HomeView (M1.2 intake + probe + recent projects)', () => {
   const onNavigate = vi.fn();
 
@@ -90,7 +150,14 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
       data: buildProbeResponse(),
     });
 
-    render(<HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />);
+    render(
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
+    );
 
     const input = screen.getByLabelText('Link Video YouTube') as HTMLInputElement;
     await user.click(input);
@@ -117,7 +184,14 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
         })
     );
 
-    render(<HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />);
+    render(
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
+    );
 
     const input = screen.getByLabelText('Link Video YouTube');
     await user.type(input, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
@@ -177,7 +251,7 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
     render(
       <HomeView
         locale="id"
-        overview={null}
+        overview={buildReadyOverview()}
         settings={null}
         onNavigate={onNavigate}
         onOpenProject={onOpenProject}
@@ -287,7 +361,14 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
       },
     ];
 
-    render(<HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />);
+    render(
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
+    );
 
     const input = screen.getByLabelText('Link Video YouTube');
     await user.type(input, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
@@ -327,7 +408,14 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
         data: buildProbeResponse(),
       });
 
-    render(<HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />);
+    render(
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
+    );
 
     await user.type(
       screen.getByLabelText('Link Video YouTube'),
@@ -356,7 +444,14 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
     });
     vi.mocked(commands.listRecentProjects).mockResolvedValue({ status: 'ok', data: [p1, p2] });
 
-    render(<HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />);
+    render(
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
+    );
 
     await waitFor(() => {
       expect(screen.getByText('Proyek A')).toBeInTheDocument();
@@ -400,7 +495,12 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
     });
 
     const { container } = render(
-      <HomeView locale="id" overview={null} settings={null} onNavigate={onNavigate} />
+      <HomeView
+        locale="id"
+        overview={buildReadyOverview()}
+        settings={null}
+        onNavigate={onNavigate}
+      />
     );
 
     await user.type(
@@ -477,7 +577,7 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
     render(
       <HomeView
         locale="id"
-        overview={null}
+        overview={buildReadyOverview()}
         settings={null}
         jobs={jobs}
         onNavigate={onNavigate}
@@ -513,5 +613,25 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
       );
       expect(screen.getByText('Klip Selesai Unduh')).toBeInTheDocument();
     });
+  });
+
+  it('shows "Pasang komponen dulu" gate and disables probe/download actions when components are missing', async () => {
+    const user = userEvent.setup();
+    const missingOverview = buildReadyOverview();
+    missingOverview.diagnostics.components = missingOverview.diagnostics.components.filter(
+      (c) => c.component !== 'ffmpeg'
+    );
+
+    render(
+      <HomeView locale="id" overview={missingOverview} settings={null} onNavigate={onNavigate} />
+    );
+
+    const gate = screen.getByTestId('home-components-gate');
+    expect(gate).toHaveTextContent('Pasang komponen dulu');
+    expect(screen.getByLabelText('Link Video YouTube')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cek link' })).toBeDisabled();
+
+    await user.click(screen.getByTestId('home-gate-components-btn'));
+    expect(onNavigate).toHaveBeenCalledWith('components');
   });
 });

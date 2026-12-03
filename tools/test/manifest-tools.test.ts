@@ -344,4 +344,19 @@ describe('Manifest Signer & Dev Server Tools', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps bundled THIRD_PARTY_NOTICES.md in sync with root notices file', () => {
+    const rootNotices = fs.readFileSync(
+      path.resolve(__dirname, '../../THIRD_PARTY_NOTICES.md'),
+      'utf8'
+    );
+    const bundledNotices = fs.readFileSync(
+      path.resolve(
+        __dirname,
+        '../../apps/desktop/src-tauri/resources/notices/THIRD_PARTY_NOTICES.md'
+      ),
+      'utf8'
+    );
+    expect(bundledNotices).toBe(rootNotices);
+  });
 });

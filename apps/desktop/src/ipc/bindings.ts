@@ -158,11 +158,33 @@ export const commands = {
     }
   },
   /**
-   * Persists non-sensitive settings updates (language, speech model preference, banner dismissal).
+   * Persists non-sensitive settings updates (language, speech model preference, banner dismissal, notice acceptance).
    */
   async updateSettings(patch: SettingsPatch): Promise<Result<SettingsOverview, AppCommandError>> {
     try {
       return { status: 'ok', data: await TAURI_INVOKE('update_settings', { patch }) };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
+  /**
+   * Returns application metadata, build ID, component versions, FFmpeg LGPLv3 source info, and bundled third-party notices.
+   */
+  async getAboutInfo(): Promise<Result<AboutInfo, AppCommandError>> {
+    try {
+      return { status: 'ok', data: await TAURI_INVOKE('get_about_info') };
+    } catch (e) {
+      if (e instanceof Error) throw e;
+      else return { status: 'error', error: e as any };
+    }
+  },
+  /**
+   * Opens the configured public Beta Guide URL in the system default browser.
+   */
+  async openBetaGuide(): Promise<Result<null, AppCommandError>> {
+    try {
+      return { status: 'ok', data: await TAURI_INVOKE('open_beta_guide') };
     } catch (e) {
       if (e instanceof Error) throw e;
       else return { status: 'error', error: e as any };
@@ -685,6 +707,28 @@ export const events = __makeEvents__<{
 
 /** user-defined types **/
 
+export type AboutComponentItem = {
+  component: string;
+  kind: string;
+  version: string | null;
+  status: string;
+  active_source: string;
+};
+export type AboutInfo = {
+  app_name: string;
+  version: string;
+  build_id: string;
+  platform: string;
+  data_root_redacted: string;
+  is_default_data_root: boolean;
+  beta_guide_url: string;
+  manifest_url: string;
+  ffmpeg_source_info: string;
+  ffmpeg_override_active: boolean;
+  ffmpeg_override_path_redacted: string | null;
+  third_party_notices: string;
+  components: AboutComponentItem[];
+};
 export type AppCommandError = {
   code: string;
   message_key: string;
@@ -1137,6 +1181,7 @@ export type SettingsOverview = {
   data_root_redacted: string;
   is_default_data_root: boolean;
   is_onedrive: boolean;
+  first_run_notice_accepted: boolean;
 };
 export type SettingsPatch = {
   language: string | null;
@@ -1146,6 +1191,7 @@ export type SettingsPatch = {
    */
   speech_model_selection: string | null;
   dismiss_speech_downgrade: boolean | null;
+  first_run_notice_accepted: boolean | null;
 };
 export type SourceTranscript = {
   schemaVersion: number;

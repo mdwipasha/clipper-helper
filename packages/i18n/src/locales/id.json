@@ -10,7 +10,8 @@
     "home": "Beranda",
     "components": "Komponen",
     "diagnostics": "Diagnostik",
-    "settings": "Pengaturan"
+    "settings": "Pengaturan",
+    "about": "Tentang"
   },
   "stage": {
     "probe": "Memeriksa link video…",
@@ -44,6 +45,9 @@
     "subtitle": "Tempel link video YouTube untuk diperiksa sebelum memilih rentang klip.",
     "componentsReady": "Komponen inti siap digunakan.",
     "componentsMissing": "Beberapa komponen wajib belum terpasang.",
+    "componentsGateTitle": "Pasang komponen dulu",
+    "componentsGateBody": "Komponen inti (yt-dlp, qjs, FFmpeg, Whisper, dan model suara) perlu dipasang dan diverifikasi sebelum memeriksa link atau mengunduh video.",
+    "componentsGateButton": "Buka Komponen",
     "goComponents": "Kelola Komponen",
     "goDiagnostics": "Buka Diagnostik",
     "goSettings": "Pengaturan Model & Encoder",
@@ -158,6 +162,9 @@
     "fingerprintVerified": "terverifikasi",
     "fingerprintUntested": "akan diuji saat export",
     "windowsNHint": "Windows edisi N/KN terdeteksi: pasang Media Feature Pack jika encoder Media Foundation diperlukan.",
+    "firstRunNoticeTitle": "Pemberitahuan Awal & Penggunaan",
+    "firstRunNoticeBody": "Tinjau kembali ketentuan penggunaan konten, proses unduhan lokal, dan ringkasan privasi Diagnostik.",
+    "openFirstRunNotice": "Baca Pemberitahuan Awal",
     "closeButton": "Tutup"
   },
   "err": {
@@ -601,5 +608,41 @@
       "accuratePreviewClose": "Tutup pratinjau",
       "accuratePreviewTitle": "Pratinjau akurat FFmpeg/ASS (5 detik)"
     }
+  },
+  "firstRun": {
+    "title": "Selamat datang di ClipperHelper (Beta 0)",
+    "intro": "Sebelum mulai menggunakan aplikasi ini, mohon baca dan pahami tiga hal berikut:",
+    "rightsTitle": "1. Gunakan hanya konten yang boleh kamu olah",
+    "rightsBody": "Pastikan kamu hanya memproses video milikmu sendiri atau materi kampanye resmi yang memberi izin distribusi ulang.",
+    "localDownloadTitle": "2. Unduhan YouTube berjalan di PC kamu",
+    "localDownloadBody": "ClipperHelper mengunduh potongan video langsung dari YouTube di perangkat ini memakai koneksi internetmu sendiri. Video dan transkrip tetap berada di PC kamu.",
+    "diagnosticsTitle": "3. Apa yang disalin oleh Diagnostik",
+    "diagnosticsBody": "Tidak ada laporan yang dikirim otomatis ke mana pun. Saat kamu menekan Salin laporan di menu Diagnostik, aplikasi menyalin info versi, status komponen, pengaturan non-sensitif, dan log error yang telah disaring dari username, token, email, serta URL lengkap.",
+    "rereadHint": "Pemberitahuan ini dapat dibuka kembali kapan saja melalui menu Pengaturan.",
+    "acceptButton": "Saya mengerti",
+    "savingButton": "Menyimpan…",
+    "closeButton": "Tutup"
+  },
+  "about": {
+    "title": "Tentang ClipperHelper",
+    "subtitle": "Detail versi, komponen terpasang, panduan Beta, kepatuhan FFmpeg LGPLv3, dan lisensi pihak ketiga.",
+    "copyVersionInfo": "Salin info versi",
+    "copiedVersionInfo": "Info versi tersalin",
+    "versionLabel": "Versi",
+    "buildIdLabel": "Build ID",
+    "platformLabel": "Platform",
+    "dataLocationLabel": "Lokasi Data",
+    "dataLocationDefaultTag": "(bawaan)",
+    "dataLocationCustomTag": "(kustom)",
+    "betaGuideLabel": "Panduan Beta",
+    "openBetaGuide": "Buka Panduan Beta",
+    "componentsTitle": "Versi Komponen Terpasang",
+    "componentMissing": "Belum dipasang",
+    "ffmpegTitle": "Informasi Sumber & Penggantian FFmpeg (LGPLv3)",
+    "ffmpegCustomActive": "Override FFmpeg kustom aktif: {path}",
+    "ffmpegManagedActive": "Menggunakan build FFmpeg LGPLv3 terkelola (CLIPPER_FFMPEG_PATH dapat dipakai untuk penggantian).",
+    "noticesTitle": "Pemberitahuan Pihak Ketiga (THIRD_PARTY_NOTICES)",
+    "loading": "Memuat informasi aplikasi…",
+    "openBetaGuideFailed": "Gagal membuka browser: {detail}"
   }
 }

@@ -321,6 +321,7 @@ describe('EditorCaptionPanel & EditorView integration', () => {
         data_root_redacted: '%LOCALAPPDATA%\\ClipperHelper',
         is_default_data_root: true,
         is_onedrive: false,
+        first_run_notice_accepted: true,
         speech_state: {
           active_model: 'small-q5_1',
           recommended_model: 'small-q5_1',

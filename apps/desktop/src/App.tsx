@@ -1,10 +1,12 @@
 import { SupportedLocale, t } from '@clipper-helper/i18n';
 import { useCallback, useEffect, useState } from 'react';
+import { AboutView } from './components/AboutView';
 import { ComponentsView } from './components/ComponentsView';
 import { DevPanel } from './components/DevPanel';
 import { DiagnosticsView } from './components/DiagnosticsView';
 import { EditorView } from './components/EditorView';
 import { ErrorBanner } from './components/ErrorBanner';
+import { FirstRunNoticeModal } from './components/FirstRunNoticeModal';
 import { HomeView, NavTab } from './components/HomeView';
 import { RangePickerView } from './components/RangePickerView';
 import { SettingsView } from './components/SettingsView';
@@ -54,6 +56,8 @@ export function App() {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [jobEvents, setJobEvents] = useState<Record<string, JobEventPayload>>({});
   const [jobActionError, setJobActionError] = useState<AppCommandError | null>(null);
+  const [noticeSaving, setNoticeSaving] = useState(false);
+  const [showNoticeFromSettings, setShowNoticeFromSettings] = useState(false);
 
   const locale: SupportedLocale = settings?.language === 'en' ? 'en' : 'id';
 
@@ -229,11 +233,32 @@ export function App() {
     }
   };
 
+  const handleAcknowledgeFirstRunNotice = useCallback(async () => {
+    setNoticeSaving(true);
+    try {
+      const res = await commands.updateSettings({
+        language: null,
+        speech_model_selection: null,
+        dismiss_speech_downgrade: null,
+        first_run_notice_accepted: true,
+      });
+      if (res.status === 'ok') {
+        setSettings(res.data);
+      } else {
+        setSettings((prev) => (prev ? { ...prev, first_run_notice_accepted: true } : prev));
+      }
+      setShowNoticeFromSettings(false);
+    } finally {
+      setNoticeSaving(false);
+    }
+  }, []);
+
   const navItems: { id: NavTab; label: string }[] = [
     { id: 'home', label: t('nav.home', undefined, locale) },
     { id: 'components', label: t('nav.components', undefined, locale) },
     { id: 'diagnostics', label: t('nav.diagnostics', undefined, locale) },
     { id: 'settings', label: t('nav.settings', undefined, locale) },
+    { id: 'about', label: t('nav.about', undefined, locale) },
   ];
 
   const activeJob =
@@ -548,9 +573,21 @@ export function App() {
               settings={settings}
               onUpdated={setSettings}
               onOpenDiagnostics={() => setActiveTab('diagnostics')}
+              onOpenFirstRunNotice={() => setShowNoticeFromSettings(true)}
             />
           )}
+          {activeTab === 'about' && <AboutView locale={locale} />}
         </WebViewErrorBoundary>
+
+        {(showNoticeFromSettings || (settings !== null && !settings.first_run_notice_accepted)) && (
+          <FirstRunNoticeModal
+            locale={locale}
+            isFirstRunBlocking={settings !== null && !settings.first_run_notice_accepted}
+            isSaving={noticeSaving}
+            onAcknowledge={handleAcknowledgeFirstRunNotice}
+            onClose={() => setShowNoticeFromSettings(false)}
+          />
+        )}
 
         {/* Debug Panel stays strictly debug-only behind import.meta.env.DEV */}
         {import.meta.env.DEV && (

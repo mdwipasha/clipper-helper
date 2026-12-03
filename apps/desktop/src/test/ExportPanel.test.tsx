@@ -269,6 +269,7 @@ describe('ExportPanel & Editor export integration', () => {
         data_root_redacted: 'C:\\DataRoot\\ClipperHelper',
         is_default_data_root: true,
         is_onedrive: false,
+        first_run_notice_accepted: true,
       },
     });
     vi.mocked(commands.openExportFolder).mockResolvedValue({ status: 'ok', data: null });

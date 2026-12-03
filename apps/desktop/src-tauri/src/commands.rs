@@ -53,6 +53,10 @@ use crate::thumbnails::{self, ThumbnailError, ThumbnailManifest};
 use crate::WorkspaceState;
 
 pub const DEFAULT_PRODUCTION_MANIFEST_URL: &str = env!("CLIPPER_PRODUCTION_MANIFEST_URL");
+pub const BETA_GUIDE_URL: &str = env!("CLIPPER_BETA_GUIDE_URL");
+pub const APP_BUILD_ID: &str = env!("CLIPPER_BUILD_ID");
+const EMBEDDED_THIRD_PARTY_NOTICES: &str =
+    include_str!("../resources/notices/THIRD_PARTY_NOTICES.md");
 
 /// Managed state caching the latest verified component manifest in production commands.
 #[derive(Default, Clone)]
@@ -300,6 +304,7 @@ pub struct SettingsOverview {
     pub data_root_redacted: String,
     pub is_default_data_root: bool,
     pub is_onedrive: bool,
+    pub first_run_notice_accepted: bool,
 }
 
 #[derive(Serialize, Deserialize, Type, Debug, Clone)]
@@ -309,6 +314,33 @@ pub struct SettingsPatch {
     /// otherwise selects an explicit model (`tiny`/`base`/`small-q5_1`/`small`/`medium`).
     pub speech_model_selection: Option<String>,
     pub dismiss_speech_downgrade: Option<bool>,
+    pub first_run_notice_accepted: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Type, Debug, Clone)]
+pub struct AboutComponentItem {
+    pub component: String,
+    pub kind: String,
+    pub version: Option<String>,
+    pub status: String,
+    pub active_source: String,
+}
+
+#[derive(Serialize, Deserialize, Type, Debug, Clone)]
+pub struct AboutInfo {
+    pub app_name: String,
+    pub version: String,
+    pub build_id: String,
+    pub platform: String,
+    pub data_root_redacted: String,
+    pub is_default_data_root: bool,
+    pub beta_guide_url: String,
+    pub manifest_url: String,
+    pub ffmpeg_source_info: String,
+    pub ffmpeg_override_active: bool,
+    pub ffmpeg_override_path_redacted: Option<String>,
+    pub third_party_notices: String,
+    pub components: Vec<AboutComponentItem>,
 }
 
 #[derive(Serialize, Deserialize, Type, Debug, Clone)]
@@ -1146,6 +1178,12 @@ fn build_settings_overview(
         .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?;
     let dr = DataRoot::resolve_active().ok();
 
+    let first_run_notice_accepted = store
+        .get_setting("first_run_notice_accepted")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true");
+
     Ok(SettingsOverview {
         language,
         speech_state,
@@ -1154,7 +1192,32 @@ fn build_settings_overview(
         data_root_redacted: security::redact_sensitive_text(&ws_root.to_string_lossy()),
         is_default_data_root: dr.as_ref().is_none_or(|d| d.is_default),
         is_onedrive: dr.as_ref().is_some_and(|d| d.is_onedrive),
+        first_run_notice_accepted,
     })
+}
+
+fn apply_settings_patch(store: &LocalStore, patch: SettingsPatch) {
+    if let Some(lang) = patch.language {
+        if lang == "id" || lang == "en" {
+            let _ = store.set_setting("language", &lang);
+        }
+    }
+    if let Some(sel) = patch.speech_model_selection {
+        if sel == "auto" {
+            let _ = speech::set_speech_model_preference(store, None);
+        } else if let Some(model) = SpeechModel::from_str_id(&sel) {
+            let _ = speech::set_speech_model_preference(store, Some(model));
+        }
+    }
+    if patch.dismiss_speech_downgrade == Some(true) {
+        let _ = speech::dismiss_speech_downgrade_suggestion(store);
+    }
+    if let Some(accepted) = patch.first_run_notice_accepted {
+        let _ = store.set_setting(
+            "first_run_notice_accepted",
+            if accepted { "true" } else { "false" },
+        );
+    }
 }
 
 /// Returns current settings, speech-model state, passive encoder chain status, and hardware summary.
@@ -1165,7 +1228,7 @@ pub fn get_settings_overview(app: tauri::AppHandle) -> Result<SettingsOverview, 
     build_settings_overview(&ws_root, &store)
 }
 
-/// Persists non-sensitive settings updates (language, speech model preference, banner dismissal).
+/// Persists non-sensitive settings updates (language, speech model preference, banner dismissal, notice acceptance).
 #[tauri::command]
 #[specta::specta]
 pub fn update_settings(
@@ -1173,24 +1236,139 @@ pub fn update_settings(
     patch: SettingsPatch,
 ) -> Result<SettingsOverview, AppCommandError> {
     let (ws_root, store, _) = deps_from_app(&app)?;
-
-    if let Some(lang) = patch.language {
-        if lang == "id" || lang == "en" {
-            let _ = store.set_setting("language", &lang);
-        }
-    }
-    if let Some(sel) = patch.speech_model_selection {
-        if sel == "auto" {
-            let _ = speech::set_speech_model_preference(&store, None);
-        } else if let Some(model) = SpeechModel::from_str_id(&sel) {
-            let _ = speech::set_speech_model_preference(&store, Some(model));
-        }
-    }
-    if patch.dismiss_speech_downgrade == Some(true) {
-        let _ = speech::dismiss_speech_downgrade_suggestion(&store);
-    }
-
+    apply_settings_patch(&store, patch);
     build_settings_overview(&ws_root, &store)
+}
+
+fn load_bundled_third_party_notices(app: &tauri::AppHandle) -> String {
+    use tauri::Manager;
+    if let Ok(path) = app.path().resolve(
+        "resources/notices/THIRD_PARTY_NOTICES.md",
+        tauri::path::BaseDirectory::Resource,
+    ) {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if !content.trim().is_empty() {
+                return content;
+            }
+        }
+    }
+    EMBEDDED_THIRD_PARTY_NOTICES.to_string()
+}
+
+fn build_about_info_inner(
+    ws_root: &Path,
+    store: &LocalStore,
+    in_use: &InUseRegistry,
+    third_party_notices: String,
+) -> Result<AboutInfo, AppCommandError> {
+    let resolver = ComponentResolver::new(ws_root.to_path_buf(), store.clone(), in_use.clone());
+    let diagnostics = resolver.diagnostics_snapshot().map_err(|e| {
+        let code = e.error_code();
+        let redacted = security::redact_sensitive_text(&e.to_string());
+        AppCommandError::simple(code, e.to_string(), redacted)
+    })?;
+
+    let dr = DataRoot::resolve_active().ok();
+    let hw = hardware::probe_hardware_profile();
+    let speech_model = speech::resolve_speech_model_state(store, hw.ram_bytes_u64())
+        .map_err(|e| AppCommandError::simple("E_UNKNOWN", e.to_string(), e.to_string()))?;
+    let required = required_component_list(&speech_model);
+
+    let mut by_name: std::collections::BTreeMap<String, AboutComponentItem> =
+        std::collections::BTreeMap::new();
+    for req in &required {
+        let kind = if req.starts_with("ggml-") || req.starts_with("silero") {
+            "model"
+        } else {
+            "bin"
+        };
+        by_name.insert(
+            req.clone(),
+            AboutComponentItem {
+                component: req.clone(),
+                kind: kind.to_string(),
+                version: None,
+                status: "missing".to_string(),
+                active_source: "none".to_string(),
+            },
+        );
+    }
+    for c in diagnostics.components {
+        let status = c
+            .versions
+            .iter()
+            .find(|v| c.current_version.as_deref() == Some(v.version.as_str()))
+            .map(|v| v.status.clone())
+            .unwrap_or_else(|| {
+                if c.current_version.is_some() {
+                    "installed".to_string()
+                } else {
+                    "missing".to_string()
+                }
+            });
+        by_name.insert(
+            c.component.clone(),
+            AboutComponentItem {
+                component: c.component,
+                kind: c.kind,
+                version: c.current_version,
+                status,
+                active_source: c.active_source,
+            },
+        );
+    }
+    let components: Vec<AboutComponentItem> = by_name.into_values().collect();
+
+    let manifest_origin = DEFAULT_PRODUCTION_MANIFEST_URL
+        .split("/releases/")
+        .next()
+        .unwrap_or("https://github.com/mdwipasha/clipper-helper-releases");
+
+    let ffmpeg_source_info = format!(
+        "ClipperHelper mengunduh build shared FFmpeg berlisensi LGPLv3 (BtbN FFmpeg-Builds, tanpa komponen GPL/nonfree) \
+dan menayangkan mirror biner beserta arsip kode sumber serta teks lisensi di {}. \
+Sesuai hak modifikasi LGPLv3 §6, Anda dapat menguji atau mengganti biner FFmpeg melalui variabel lingkungan CLIPPER_FFMPEG_PATH.",
+        manifest_origin
+    );
+
+    Ok(AboutInfo {
+        app_name: "ClipperHelper".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build_id: APP_BUILD_ID.to_string(),
+        platform: std::env::consts::OS.to_string(),
+        data_root_redacted: security::redact_sensitive_text(&ws_root.to_string_lossy()),
+        is_default_data_root: dr.as_ref().is_none_or(|d| d.is_default),
+        beta_guide_url: BETA_GUIDE_URL.to_string(),
+        manifest_url: DEFAULT_PRODUCTION_MANIFEST_URL.to_string(),
+        ffmpeg_source_info,
+        ffmpeg_override_active: diagnostics.custom_ffmpeg.enabled,
+        ffmpeg_override_path_redacted: diagnostics.custom_ffmpeg.redacted_path,
+        third_party_notices,
+        components,
+    })
+}
+
+/// Returns application metadata, build ID, component versions, FFmpeg LGPLv3 source info, and bundled third-party notices.
+#[tauri::command]
+#[specta::specta]
+pub fn get_about_info(app: tauri::AppHandle) -> Result<AboutInfo, AppCommandError> {
+    let (ws_root, store, in_use) = deps_from_app(&app)?;
+    let notices = load_bundled_third_party_notices(&app);
+    build_about_info_inner(&ws_root, &store, &in_use, notices)
+}
+
+/// Opens the configured public Beta Guide URL in the system default browser.
+#[tauri::command]
+#[specta::specta]
+pub fn open_beta_guide(app: tauri::AppHandle) -> Result<(), AppCommandError> {
+    use tauri_plugin_opener::OpenerExt;
+
+    app.opener()
+        .open_url(BETA_GUIDE_URL, None::<&str>)
+        .map_err(|e| {
+            let msg = security::redact_sensitive_text(&e.to_string());
+            AppCommandError::simple("E_UNKNOWN", msg.clone(), msg)
+        })
 }
 
 /// Returns whether the previous run exited cleanly or crashed.
@@ -3715,5 +3893,48 @@ mod tests {
             }
             _ => panic!("Expected Fill layout"),
         }
+    }
+
+    #[test]
+    fn test_beta0_first_run_notice_persists_and_about_info_loads_notices() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let in_use = InUseRegistry::new();
+
+        let initial = build_settings_overview(&ws, &store).unwrap();
+        assert!(!initial.first_run_notice_accepted);
+
+        apply_settings_patch(
+            &store,
+            SettingsPatch {
+                language: None,
+                speech_model_selection: None,
+                dismiss_speech_downgrade: None,
+                first_run_notice_accepted: Some(true),
+            },
+        );
+        let updated = build_settings_overview(&ws, &store).unwrap();
+        assert!(updated.first_run_notice_accepted);
+
+        let safe = store.export_safe_settings_allowlist().unwrap();
+        assert_eq!(
+            safe.get("first_run_notice_accepted").map(String::as_str),
+            Some("true")
+        );
+
+        let about = build_about_info_inner(
+            &ws,
+            &store,
+            &in_use,
+            EMBEDDED_THIRD_PARTY_NOTICES.to_string(),
+        )
+        .unwrap();
+        assert_eq!(about.version, env!("CARGO_PKG_VERSION"));
+        assert!(!about.build_id.is_empty());
+        assert!(about.third_party_notices.contains("FFmpeg"));
+        assert!(about.ffmpeg_source_info.contains("LGPLv3"));
+        assert!(about.beta_guide_url.contains("BETA_GUIDE_ID.md"));
+        assert!(!about.components.is_empty());
     }
 }

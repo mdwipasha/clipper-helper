@@ -74,5 +74,36 @@ fn main() {
         prod_manifest_url
     );
 
+    println!("cargo:rerun-if-env-changed=CLIPPER_BETA_GUIDE_URL");
+    let beta_guide_url = std::env::var("CLIPPER_BETA_GUIDE_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "https://github.com/{}/clipper-helper/blob/main/docs/qa/BETA_GUIDE_ID.md",
+                owner
+            )
+        });
+    println!("cargo:rustc-env=CLIPPER_BETA_GUIDE_URL={}", beta_guide_url);
+
+    println!("cargo:rerun-if-env-changed=CLIPPER_BUILD_ID");
+    println!("cargo:rerun-if-changed=../../../.git/HEAD");
+    let build_id = std::env::var("CLIPPER_BUILD_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short=10", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "local".to_string());
+    println!("cargo:rustc-env=CLIPPER_BUILD_ID={}", build_id);
+
     tauri_build::build();
 }

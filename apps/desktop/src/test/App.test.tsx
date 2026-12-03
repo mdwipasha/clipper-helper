@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { commands } from '../ipc/bindings';
+import { commands, SettingsOverview } from '../ipc/bindings';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: vi.fn(),
@@ -37,6 +37,9 @@ vi.mock('../ipc/bindings', async () => {
       getCrashRecoveryStatus: vi.fn(),
       getComponentsOverview: vi.fn(),
       getSettingsOverview: vi.fn(),
+      updateSettings: vi.fn(),
+      getAboutInfo: vi.fn(),
+      openBetaGuide: vi.fn(),
       fetchComponentsManifest: vi.fn(),
       listRecentProjects: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
       listJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
@@ -347,5 +350,117 @@ describe('App startup DataRoot recovery', () => {
     const itemBtn = await screen.findByRole('button', { name: /Siap Diedit Dari Beranda/ });
     await user.click(itemBtn);
     expect(await screen.findByTestId('editor-view')).toHaveTextContent('Siap Diedit Dari Beranda');
+  });
+
+  it('requires first-run notice acknowledgement ("Saya mengerti") and lets users re-read from Pengaturan', async () => {
+    const user = userEvent.setup();
+    const baseSettings: SettingsOverview = {
+      language: 'id',
+      speech_state: {
+        active_model: 'base',
+        recommended_model: 'base',
+        is_user_override: false,
+        downgrade_suggested: false,
+        suggested_lighter_model: null,
+        consecutive_slow_runs: 0,
+        options: [],
+      },
+      encoder_status: {
+        chain_order: ['h264_nvenc', 'h264_mf'],
+        cached_encoder: null,
+        cached_fingerprint: null,
+        current_fingerprint: 'fp-1',
+        fingerprint_matches: false,
+        is_windows_n_kn: false,
+        fallback_history: [],
+      },
+      hardware: {
+        cpu_model: 'Test CPU',
+        physical_cores: 4,
+        logical_cores: 8,
+        ram_bytes: 16 * 1024 * 1024 * 1024,
+        windows_product: 'Windows 11',
+        windows_display_version: '24H2',
+        windows_build: '22631',
+        is_windows_n_kn: false,
+        webview2_version: '130.0',
+        system_locale: 'id-ID',
+        timezone: 'Asia/Jakarta',
+        ac_power: true,
+        power_plan: 'Balanced',
+        gpus: [],
+        fingerprint: 'fp-1',
+      },
+      data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+      is_default_data_root: true,
+      is_onedrive: false,
+      first_run_notice_accepted: false,
+    };
+
+    vi.mocked(commands.getAppInfo).mockResolvedValue({
+      name: 'ClipperHelper',
+      version: '0.1.0-beta.1',
+      platform: 'windows',
+    });
+    vi.mocked(commands.getCrashRecoveryStatus).mockResolvedValue({
+      unclean_shutdown_detected: false,
+      previous_started_at: null,
+      crash_record: null,
+      banner_dismissed: true,
+    });
+    vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
+      is_initialized: true,
+      root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper',
+      error_code: null,
+      error_message: null,
+      configured_root_unreachable: false,
+      unreachable_root_redacted: null,
+    });
+    vi.mocked(commands.getComponentsOverview).mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'E_UNKNOWN',
+        message_key: 'err.E_UNKNOWN.body',
+        message: 'noop',
+        detail: 'noop',
+        disk_bounds: null,
+      },
+    });
+    vi.mocked(commands.getSettingsOverview).mockResolvedValue({
+      status: 'ok',
+      data: baseSettings,
+    });
+    vi.mocked(commands.updateSettings).mockResolvedValue({
+      status: 'ok',
+      data: { ...baseSettings, first_run_notice_accepted: true },
+    });
+    vi.mocked(commands.fetchComponentsManifest).mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'E_NET_OFFLINE',
+        message_key: 'err.E_NET_OFFLINE.body',
+        message: 'offline',
+        detail: 'offline',
+        disk_bounds: null,
+      },
+    });
+
+    render(<App />);
+    const modal = await screen.findByTestId('first-run-notice-modal');
+    expect(modal).toHaveTextContent('Gunakan hanya konten yang boleh kamu olah');
+    expect(modal).toHaveTextContent('Unduhan YouTube berjalan di PC kamu');
+    expect(modal).toHaveTextContent('Apa yang disalin oleh Diagnostik');
+
+    await user.click(screen.getByTestId('first-run-accept-btn'));
+    await waitFor(() => {
+      expect(commands.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ first_run_notice_accepted: true })
+      );
+      expect(screen.queryByTestId('first-run-notice-modal')).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Pengaturan' }));
+    await user.click(await screen.findByTestId('settings-open-first-run-notice-btn'));
+    expect(await screen.findByTestId('first-run-notice-modal')).toBeInTheDocument();
   });
 });
