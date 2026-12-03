@@ -1,3 +1,4 @@
+import { SupportedLocale, t } from '@clipper-helper/i18n';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   BridgeFallbackInfo,
@@ -17,6 +18,7 @@ export interface BridgePlayerControls {
 }
 
 interface BridgePlayerProps {
+  locale?: SupportedLocale;
   bridgeUrl: string;
   protocolVersion: number;
   readyTimeoutMs: number;
@@ -219,7 +221,7 @@ export const BridgePlayer = forwardRef<BridgePlayerControls, BridgePlayerProps>(
       >
         <iframe
           ref={iframeRef}
-          title="YouTube Preview Player"
+          title={t('range.previewIframeTitle', undefined, props.locale ?? 'id')}
           src={bridgeUrl}
           data-loaded={iframeLoaded ? 'true' : 'false'}
           onLoad={handleIframeLoad}

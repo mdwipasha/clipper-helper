@@ -186,9 +186,9 @@ describe('ComponentsView', () => {
     const modelRow = screen.getByTestId('component-row-ggml-small-q5_1.bin');
     expect(modelRow).toHaveTextContent('Hash terverifikasi');
 
-    // Detail drawer toggles raw capability info ("encoders_in_build")
+    // Detail drawer toggles capability info ("Encoder di build:")
     await user.click(screen.getByRole('button', { name: 'Detail' }));
-    expect(ffmpegRow).toHaveTextContent('encoders_in_build: h264_nvenc, h264_mf');
+    expect(ffmpegRow).toHaveTextContent('Encoder di build: h264_nvenc, h264_mf');
 
     await user.click(screen.getAllByRole('button', { name: 'Coba Lagi' })[0]!);
     expect(commands.fetchComponentsManifest).toHaveBeenCalledTimes(1);

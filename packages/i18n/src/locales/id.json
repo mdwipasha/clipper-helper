@@ -1,11 +1,13 @@
 {
   "app": {
+    "devPanelSummary": "Panel Debug Pengembang (khusus DEV)",
     "name": "ClipperHelper",
     "welcome": "Selamat datang di ClipperHelper",
     "version": "Versi {version}",
     "tagline": "Ubah VOD livestream menjadi klip vertikal siap kampanye dalam hitungan menit."
   },
   "nav": {
+    "mainAria": "Navigasi utama",
     "home": "Beranda",
     "components": "Komponen",
     "diagnostics": "Diagnostik",
@@ -98,7 +100,19 @@
     "repairSuccessComponent": "{component}: Komponen berhasil diperbaiki dan diverifikasi ulang.",
     "repairSuccessModel": "{component}: Model berhasil diunduh ulang dan hash diverifikasi.",
     "retryQuarantineSuccess": "{component}: Versi komponen lolos pemeriksaan dan kembali aktif.",
-    "installAllSummary": "Selesai: {installed} komponen dipasang, {skipped} sudah mutakhir."
+    "installAllSummary": "Selesai: {installed} komponen dipasang, {skipped} sudah mutakhir.",
+    "verifyHeader": "Verifikasi ({mode})",
+    "licenseLabel": "Lisensi:",
+    "ffprobeLabel": "ffprobe:",
+    "encodersInBuild": "Encoder di build:",
+    "noneLabel": "tidak ada",
+    "debugManifestUrlLabel": "URL Manifest Debug:",
+    "overallProgress": "Keseluruhan ({done}/{total}): {percent}%",
+    "etaShort": "ETA: {eta}",
+    "itemProgress": "{component} ({stage}): {percent}%",
+    "itemBytesEta": "{done} / {total} · ETA {eta}",
+    "dataLocationLabel": "Lokasi Data:",
+    "diskSummary": "Tersedia: {available} · Dibutuhkan min: {required}"
   },
   "diagnostics": {
     "title": "Diagnostik & Laporkan Masalah",
@@ -117,7 +131,8 @@
     "filterCodeLabel": "Filter kode",
     "filterAll": "Semua kode",
     "emptyErrors": "Belum ada error tercatat. Log bersih.",
-    "copySingleError": "Salin"
+    "copySingleError": "Salin",
+    "stageLabel": "tahap: {stage}"
   },
   "settings": {
     "title": "Pengaturan",
@@ -131,7 +146,21 @@
     "dismiss": "Abaikan",
     "encoderTitle": "Encoder Video (Lazy Chain)",
     "encoderUntested": "Belum diuji — akan memilih otomatis saat export pertama (NVENC → QSV → AMF → MF).",
-    "dataLocationTitle": "Lokasi Data Aplikasi"
+    "dataLocationTitle": "Lokasi Data Aplikasi",
+    "detectedRam": "RAM terdeteksi: {size}",
+    "modelOptionLabel": "{id} · min RAM {gb} GB · {speed}",
+    "speedVeryFast": "Sangat cepat (~0,8–1,8×)",
+    "speedFast": "Cepat (~2,5–4×)",
+    "speedBalanced": "Seimbang (~1,1–2,2×)",
+    "speedSlower": "Lebih lambat",
+    "speedHeavy": "Berat (akurasi tinggi)",
+    "activeEncoderLabel": "Encoder aktif:",
+    "fallbackOrderLabel": "Urutan fallback: {chain}",
+    "hardwareFingerprint": "Sidik perangkat keras: {prefix}… ({status})",
+    "fingerprintVerified": "terverifikasi",
+    "fingerprintUntested": "akan diuji saat export",
+    "windowsNHint": "Windows edisi N/KN terdeteksi: pasang Media Feature Pack jika encoder Media Foundation diperlukan.",
+    "closeButton": "Tutup"
   },
   "err": {
     "E_APP_INIT_FAILED": {
@@ -305,7 +334,12 @@
     "errMinDuration": "Durasi klip minimal 1 detik.",
     "errMaxDuration": "Durasi klip maksimal {maxSeconds} detik ({maxMinutes} menit) untuk versi beta.",
     "generating": "Memproses…",
-    "rangeMismatchSavedHint": "Rentang diubah — perubahan akan disimpan otomatis sebelum mengunduh."
+    "rangeMismatchSavedHint": "Rentang diubah — perubahan akan disimpan otomatis sebelum mengunduh.",
+    "previewIframeTitle": "Pemutar pratinjau YouTube",
+    "forceTimecodeOnlyDev": "Paksa timecode-only",
+    "timelineStartAria": "Pegangan waktu mulai timeline",
+    "timelineEndAria": "Pegangan waktu akhir timeline",
+    "clipDurationSummary": "{hms} ({seconds} dtk)"
   },
   "job": {
     "stage": {
@@ -352,7 +386,10 @@
     "proxyGeneratedNote": "Proxy pratinjau H.264/AAC disiapkan otomatis untuk pemutaran lancar (file sumber asli tetap utuh untuk export).",
     "openEditor": "Buka editor",
     "activityChipRunning": "{stage} {percent}% · {eta}",
-    "activityChipInterrupted": "Proses terhenti · Ulangi"
+    "activityChipInterrupted": "Proses terhenti · Ulangi",
+    "detailsMeta": "job={id} · percobaan=#{attempt} · tahap={stage}",
+    "detailsHandles": "handle: -{before}ms / +{after}ms",
+    "detailsSize": "ukuran: {size}"
   },
   "homeStatus": {
     "probed": "Baru diperiksa",

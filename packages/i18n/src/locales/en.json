@@ -1,11 +1,13 @@
 {
   "app": {
+    "devPanelSummary": "Developer Debug Panel (DEV only)",
     "name": "ClipperHelper",
     "welcome": "Welcome to ClipperHelper",
     "version": "Version {version}",
     "tagline": "Turn livestream VODs into campaign-ready vertical clips in minutes."
   },
   "nav": {
+    "mainAria": "Main navigation",
     "home": "Home",
     "components": "Components",
     "diagnostics": "Diagnostics",
@@ -98,7 +100,19 @@
     "repairSuccessComponent": "{component}: Component repaired and verified.",
     "repairSuccessModel": "{component}: Model re-downloaded and hash verified.",
     "retryQuarantineSuccess": "{component}: Component version passed verification and is now active.",
-    "installAllSummary": "Done: {installed} component(s) installed, {skipped} already up to date."
+    "installAllSummary": "Done: {installed} component(s) installed, {skipped} already up to date.",
+    "verifyHeader": "Verification ({mode})",
+    "licenseLabel": "License:",
+    "ffprobeLabel": "ffprobe:",
+    "encodersInBuild": "Encoders in build:",
+    "noneLabel": "none",
+    "debugManifestUrlLabel": "Debug Manifest URL:",
+    "overallProgress": "Overall ({done}/{total}): {percent}%",
+    "etaShort": "ETA: {eta}",
+    "itemProgress": "{component} ({stage}): {percent}%",
+    "itemBytesEta": "{done} / {total} · ETA {eta}",
+    "dataLocationLabel": "Data Location:",
+    "diskSummary": "Available: {available} · Min required: {required}"
   },
   "diagnostics": {
     "title": "Diagnostics & Report a Problem",
@@ -117,7 +131,8 @@
     "filterCodeLabel": "Filter code",
     "filterAll": "All codes",
     "emptyErrors": "No recorded errors yet.",
-    "copySingleError": "Copy"
+    "copySingleError": "Copy",
+    "stageLabel": "stage: {stage}"
   },
   "settings": {
     "title": "Settings",
@@ -131,7 +146,21 @@
     "dismiss": "Dismiss",
     "encoderTitle": "Video Encoder (Lazy Chain)",
     "encoderUntested": "Not probed yet — tested automatically on first export (NVENC → QSV → AMF → MF).",
-    "dataLocationTitle": "App Data Location"
+    "dataLocationTitle": "App Data Location",
+    "detectedRam": "Detected RAM: {size}",
+    "modelOptionLabel": "{id} · min RAM {gb} GB · {speed}",
+    "speedVeryFast": "Very fast (~0.8–1.8×)",
+    "speedFast": "Fast (~2.5–4×)",
+    "speedBalanced": "Balanced (~1.1–2.2×)",
+    "speedSlower": "Slower",
+    "speedHeavy": "Heavy (high accuracy)",
+    "activeEncoderLabel": "Active encoder:",
+    "fallbackOrderLabel": "Fallback order: {chain}",
+    "hardwareFingerprint": "Hardware fingerprint: {prefix}… ({status})",
+    "fingerprintVerified": "verified",
+    "fingerprintUntested": "tested on first export",
+    "windowsNHint": "Windows N/KN edition detected: install Media Feature Pack if Media Foundation encoder is needed.",
+    "closeButton": "Close"
   },
   "err": {
     "E_APP_INIT_FAILED": {
@@ -305,7 +334,12 @@
     "errMinDuration": "Clip duration must be at least 1 second.",
     "errMaxDuration": "Maximum clip duration is {maxSeconds} seconds ({maxMinutes} minutes) for beta.",
     "generating": "Processing…",
-    "rangeMismatchSavedHint": "Range changed — updates are saved automatically before downloading."
+    "rangeMismatchSavedHint": "Range changed — updates are saved automatically before downloading.",
+    "previewIframeTitle": "YouTube Preview Player",
+    "forceTimecodeOnlyDev": "Force timecode-only",
+    "timelineStartAria": "Timeline start handle",
+    "timelineEndAria": "Timeline end handle",
+    "clipDurationSummary": "{hms} ({seconds} s)"
   },
   "job": {
     "stage": {
@@ -352,7 +386,10 @@
     "proxyGeneratedNote": "An H.264/AAC preview proxy was prepared automatically for smooth playback (original source stays intact for export).",
     "openEditor": "Open editor",
     "activityChipRunning": "{stage} {percent}% · {eta}",
-    "activityChipInterrupted": "Job interrupted · Retry"
+    "activityChipInterrupted": "Job interrupted · Retry",
+    "detailsMeta": "job={id} · attempt=#{attempt} · stage={stage}",
+    "detailsHandles": "handles: -{before}ms / +{after}ms",
+    "detailsSize": "size: {size}"
   },
   "homeStatus": {
     "probed": "Probed",

@@ -18,12 +18,12 @@ interface SettingsViewProps {
   onOpenDiagnostics: () => void;
 }
 
-const SPEED_HINT_LABELS: Record<string, string> = {
-  very_fast: 'Sangat cepat (~0.8–1.8×)',
-  fast: 'Cepat (~2.5–4×)',
-  balanced: 'Seimbang (~1.1–2.2×)',
-  slower: 'Lebih lambat',
-  heavy: 'Berat (akurasi tinggi)',
+const SPEED_HINT_KEYS: Record<string, string> = {
+  very_fast: 'settings.speedVeryFast',
+  fast: 'settings.speedFast',
+  balanced: 'settings.speedBalanced',
+  slower: 'settings.speedSlower',
+  heavy: 'settings.speedHeavy',
 };
 
 export function SettingsView({
@@ -75,7 +75,9 @@ export function SettingsView({
   };
 
   const errBanner: ErrorBannerModel | null = cmdError
-    ? toErrorBannerModel(cmdError, locale, [{ label: 'Tutup', onClick: () => setCmdError(null) }])
+    ? toErrorBannerModel(cmdError, locale, [
+        { label: t('settings.closeButton', undefined, locale), onClick: () => setCmdError(null) },
+      ])
     : null;
 
   const speechState = settings?.speech_state;
@@ -150,7 +152,11 @@ export function SettingsView({
           </h3>
           {settings?.hardware.ram_bytes && (
             <span className="text-slate-400">
-              RAM terdeteksi: {formatBytesHuman(settings.hardware.ram_bytes)}
+              {t(
+                'settings.detectedRam',
+                { size: formatBytesHuman(settings.hardware.ram_bytes) },
+                locale
+              )}
             </span>
           )}
         </div>
@@ -167,8 +173,17 @@ export function SettingsView({
           </option>
           {(speechState?.options ?? []).map((opt) => (
             <option key={opt.id} value={opt.id}>
-              {opt.id} · min RAM {opt.min_ram_gb} GB ·{' '}
-              {SPEED_HINT_LABELS[opt.speed_tier] ?? opt.speed_tier}
+              {t(
+                'settings.modelOptionLabel',
+                {
+                  id: opt.id,
+                  gb: opt.min_ram_gb,
+                  speed: SPEED_HINT_KEYS[opt.speed_tier]
+                    ? t(SPEED_HINT_KEYS[opt.speed_tier], undefined, locale)
+                    : opt.speed_tier,
+                },
+                locale
+              )}
             </option>
           ))}
         </select>
@@ -180,25 +195,34 @@ export function SettingsView({
           {t('settings.encoderTitle', undefined, locale)}
         </h3>
         <div className="text-slate-300">
-          Encoder aktif:{' '}
+          {t('settings.activeEncoderLabel', undefined, locale)}{' '}
           <strong className="text-indigo-300">
             {encoderStatus?.cached_encoder ?? t('settings.encoderUntested', undefined, locale)}
           </strong>
         </div>
         <div className="text-slate-400">
-          Urutan fallback: {(encoderStatus?.chain_order ?? []).join(' → ')}
+          {t(
+            'settings.fallbackOrderLabel',
+            { chain: (encoderStatus?.chain_order ?? []).join(' → ') },
+            locale
+          )}
         </div>
         {encoderStatus && (
           <div className="text-slate-500 font-mono text-[11px]">
-            Hardware fingerprint: {encoderStatus.current_fingerprint.slice(0, 12)}… (
-            {encoderStatus.fingerprint_matches ? 'terverifikasi' : 'akan diuji saat export'})
+            {t(
+              'settings.hardwareFingerprint',
+              {
+                prefix: encoderStatus.current_fingerprint.slice(0, 12),
+                status: encoderStatus.fingerprint_matches
+                  ? t('settings.fingerprintVerified', undefined, locale)
+                  : t('settings.fingerprintUntested', undefined, locale),
+              },
+              locale
+            )}
           </div>
         )}
         {encoderStatus?.is_windows_n_kn && (
-          <div className="text-amber-300">
-            Windows edisi N/KN terdeteksi: pasang Media Feature Pack jika encoder Media Foundation
-            diperlukan.
-          </div>
+          <div className="text-amber-300">{t('settings.windowsNHint', undefined, locale)}</div>
         )}
       </div>
 

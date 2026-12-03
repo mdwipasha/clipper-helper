@@ -277,7 +277,7 @@ describe('RangePickerView UI (player, fallback, ads, nudges, loop, persistence)'
       />
     );
 
-    const iframe = screen.queryByTitle('YouTube Preview Player') as HTMLIFrameElement | null;
+    const iframe = screen.queryByTitle('Pemutar pratinjau YouTube') as HTMLIFrameElement | null;
     if (iframe) {
       fakeIframeWindow = {
         postMessage: vi.fn((cmd: HostOutboundCommand, targetOrigin: string) => {

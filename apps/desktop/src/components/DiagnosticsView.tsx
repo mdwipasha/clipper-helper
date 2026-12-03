@@ -112,7 +112,9 @@ export function DiagnosticsView({
   };
 
   const bannerModel: ErrorBannerModel | null = cmdError
-    ? toErrorBannerModel(cmdError, locale, [{ label: 'Tutup', onClick: () => setCmdError(null) }])
+    ? toErrorBannerModel(cmdError, locale, [
+        { label: t('settings.closeButton', undefined, locale), onClick: () => setCmdError(null) },
+      ])
     : null;
 
   return (
@@ -307,7 +309,9 @@ export function DiagnosticsView({
                 <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-semibold text-rose-300">{err.code}</span>
-                    <span className="text-slate-400">stage: {err.stage}</span>
+                    <span className="text-slate-400">
+                      {t('diagnostics.stageLabel', { stage: err.stage }, locale)}
+                    </span>
                     <span className="text-slate-500 font-mono text-[10px]">
                       {new Date(err.ts * 1000).toLocaleString()}
                     </span>

@@ -412,15 +412,32 @@ export function OperationPanel({
               </summary>
               <div className="mt-1.5 font-mono text-[11px] text-slate-300 space-y-0.5">
                 <div>
-                  job={job.id.slice(0, 8)} · attempt=#{job.attempt} · stage={currentStageId}
+                  {t(
+                    'job.detailsMeta',
+                    {
+                      id: job.id.slice(0, 8),
+                      attempt: job.attempt,
+                      stage: currentStageId,
+                    },
+                    locale
+                  )}
                 </div>
                 {detail.handleBeforeMs !== undefined && (
                   <div>
-                    handles: -{detail.handleBeforeMs}ms / +{detail.handleAfterMs ?? '0'}ms
+                    {t(
+                      'job.detailsHandles',
+                      {
+                        before: detail.handleBeforeMs,
+                        after: detail.handleAfterMs ?? '0',
+                      },
+                      locale
+                    )}
                   </div>
                 )}
                 {Number.isFinite(sizeBytesRaw) && sizeBytesRaw > 0 && (
-                  <div>size: {formatBytesHuman(sizeBytesRaw)}</div>
+                  <div>
+                    {t('job.detailsSize', { size: formatBytesHuman(sizeBytesRaw) }, locale)}
+                  </div>
                 )}
               </div>
             </details>

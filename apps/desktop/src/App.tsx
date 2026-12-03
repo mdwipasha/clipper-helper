@@ -321,7 +321,10 @@ export function App() {
               </button>
             )}
 
-            <nav aria-label="Main navigation" className="flex flex-wrap gap-1.5">
+            <nav
+              aria-label={t('nav.mainAria', undefined, locale)}
+              className="flex flex-wrap gap-1.5"
+            >
               {navItems.map((item) => {
                 const active = activeTab === item.id;
                 return (
@@ -553,7 +556,7 @@ export function App() {
         {import.meta.env.DEV && (
           <details className="mt-6 bg-slate-900/60 border border-slate-800 rounded-xl p-4">
             <summary className="cursor-pointer text-xs font-mono text-slate-400">
-              Developer Debug Panel (DEV only)
+              {t('app.devPanelSummary', undefined, locale)}
             </summary>
             <div className="mt-3">{import.meta.env.DEV && <DevPanel />}</div>
           </details>

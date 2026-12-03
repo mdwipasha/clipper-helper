@@ -5,21 +5,58 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const COMPONENTS_DIR = path.resolve(__dirname, '../components');
+const APP_TSX_PATH = path.resolve(__dirname, '../App.tsx');
 
 /**
  * Pure punctuation, icons, whitespace, and technical units that are intentionally
- * language-neutral in JSX text nodes (e.g. `←`, `↶`, `·`, `fps`, `×`).
+ * language-neutral in JSX text nodes (e.g. `←`, `↶`, `·`, `fps`, `×`, `CH`, `00:00:00`).
  */
-const ALLOWED_JSX_TEXT = new Set(['', ':', '·', '×', 'fps', '←', '→', '↶', '↷', '⏮', '⏭', '●']);
+const ALLOWED_JSX_TEXT = new Set([
+  '',
+  ':',
+  '·',
+  '×',
+  'fps',
+  '←',
+  '→',
+  '↶',
+  '↷',
+  '⏮',
+  '⏭',
+  '●',
+  '-',
+  '—',
+  '9:16',
+  '00:00:00',
+  'CH',
+  'GB',
+  'MB',
+  'KB',
+  'Montserrat',
+  'Poppins',
+  'Inter',
+  'Anton',
+  'Bahasa Indonesia (Default)',
+  'English',
+  'id',
+  'en',
+]);
+
+const ALLOWED_ATTR_VALUES = new Set(['Montserrat', 'Poppins', 'Inter', 'Anton']);
 
 const USER_VISIBLE_ATTRS = new Set(['aria-label', 'placeholder', 'title', 'alt']);
 
-function collectEditorComponentFiles(): string[] {
+/**
+ * Collects all user-facing React UI components (excludes debug-only `DevPanel.tsx`).
+ */
+function collectAllUiComponentFiles(): string[] {
   const entries = fs.readdirSync(COMPONENTS_DIR);
-  return entries
-    .filter((name) => /^Editor.*\.tsx$/.test(name))
+  const files = entries
+    .filter((name) => name.endsWith('.tsx') && name !== 'DevPanel.tsx')
     .sort()
     .map((name) => path.join(COMPONENTS_DIR, name));
+  files.push(APP_TSX_PATH);
+  return files;
 }
 
 function findHardcodedUiStrings(filePath: string): string[] {
@@ -46,8 +83,8 @@ function findHardcodedUiStrings(filePath: string): string[] {
       if (USER_VISIBLE_ATTRS.has(attrName) && node.initializer) {
         if (ts.isStringLiteral(node.initializer)) {
           const val = node.initializer.text.trim();
-          // Decorative empty alt="" is allowed
-          if (!(attrName === 'alt' && val === '')) {
+          // Decorative empty alt="", font names, and allowlisted technical tokens are permitted
+          if (!(attrName === 'alt' && val === '') && !ALLOWED_ATTR_VALUES.has(val)) {
             const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
             violations.push(`${fileName}:${line + 1} attribute ${attrName}=${JSON.stringify(val)}`);
           }
@@ -74,10 +111,10 @@ function flattenKeys(obj: Record<string, unknown>, prefix = ''): string[] {
   return keys;
 }
 
-describe('Editor i18n audit & hard-coded string lint', () => {
-  it('has zero hard-coded user-visible strings in Editor components', () => {
-    const files = collectEditorComponentFiles();
-    expect(files.length).toBeGreaterThanOrEqual(2);
+describe('App & Editor i18n audit & hard-coded string lint', () => {
+  it('has zero hard-coded user-visible strings across all React UI components', () => {
+    const files = collectAllUiComponentFiles();
+    expect(files.length).toBeGreaterThanOrEqual(10);
 
     const allViolations = files.flatMap(findHardcodedUiStrings);
     expect(allViolations).toEqual([]);
@@ -103,14 +140,14 @@ describe('Editor i18n audit & hard-coded string lint', () => {
     expect(hits).toEqual(['aria-label', 'Back to Home']);
   });
 
-  it('provides Indonesian (default) and English translations for every editor.* key', () => {
-    const idEditor = (idTranslations as { editor: Record<string, unknown> }).editor;
-    const enEditor = (enTranslations as { editor: Record<string, unknown> }).editor;
+  it('provides Indonesian (default) and English translations for every key across all namespaces', () => {
+    const idAll = idTranslations as unknown as Record<string, unknown>;
+    const enAll = enTranslations as unknown as Record<string, unknown>;
 
-    const idKeys = flattenKeys(idEditor, 'editor').sort();
-    const enKeys = flattenKeys(enEditor, 'editor').sort();
+    const idKeys = flattenKeys(idAll).sort();
+    const enKeys = flattenKeys(enAll).sort();
     expect(idKeys).toEqual(enKeys);
-    expect(idKeys.length).toBeGreaterThanOrEqual(45);
+    expect(idKeys.length).toBeGreaterThanOrEqual(150);
 
     for (const key of idKeys) {
       const idVal = t(key, undefined, 'id');

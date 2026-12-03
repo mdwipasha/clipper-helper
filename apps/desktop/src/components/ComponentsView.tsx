@@ -36,7 +36,7 @@ function CapabilityDetailsDrawer({
     <div className="mt-2 bg-black/50 border border-slate-800 rounded p-2.5 text-[11px] space-y-1">
       <div className="flex items-center justify-between text-slate-300">
         <span>
-          Verifikasi ({report.mode})
+          {t('components.verifyHeader', { mode: report.mode }, locale)}
           {report.reported_version ? ` · ${formatComponentVersion(report.reported_version)}` : ''}
         </span>
         <span className="uppercase font-mono font-bold text-slate-200">{report.status}</span>
@@ -44,14 +44,16 @@ function CapabilityDetailsDrawer({
       {report.ffmpeg && (
         <div className="text-slate-300 space-y-0.5 border-t border-slate-800 pt-1">
           <div>
-            Lisensi: <strong>{report.ffmpeg.effective_license}</strong> · ffprobe:{' '}
-            {report.ffmpeg.ffprobe_version}
+            {t('components.licenseLabel', undefined, locale)}{' '}
+            <strong>{report.ffmpeg.effective_license}</strong> ·{' '}
+            {t('components.ffprobeLabel', undefined, locale)} {report.ffmpeg.ffprobe_version}
           </div>
           <div>
-            {t('components.detail', undefined, locale)} encoders_in_build:{' '}
+            {t('components.detail', undefined, locale)}{' '}
+            {t('components.encodersInBuild', undefined, locale)}{' '}
             {report.ffmpeg.hardware_encoders_available.length > 0
               ? report.ffmpeg.hardware_encoders_available.join(', ')
-              : 'none'}
+              : t('components.noneLabel', undefined, locale)}
           </div>
         </div>
       )}
@@ -337,7 +339,7 @@ export function ComponentsView({
         {import.meta.env.DEV && overview?.manifest_url_config.can_override_in_ui && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800 text-xs">
             <label htmlFor="debug-manifest-url" className="text-slate-400">
-              Debug Manifest URL:
+              {t('components.debugManifestUrlLabel', undefined, locale)}
             </label>
             <input
               id="debug-manifest-url"
@@ -461,11 +463,22 @@ export function ComponentsView({
         >
           <div className="flex items-center justify-between text-slate-200 font-medium">
             <span>
-              Keseluruhan ({progress.completed_items}/{progress.total_items}):{' '}
-              {progress.overall_percent.toFixed(0)}%
+              {t(
+                'components.overallProgress',
+                {
+                  done: progress.completed_items,
+                  total: progress.total_items,
+                  percent: progress.overall_percent.toFixed(0),
+                },
+                locale
+              )}
             </span>
             <span className="text-slate-400">
-              ETA: {formatEtaText(progress.overall_eta_seconds)}
+              {t(
+                'components.etaShort',
+                { eta: formatEtaText(progress.overall_eta_seconds) },
+                locale
+              )}
             </span>
           </div>
           <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
@@ -477,12 +490,26 @@ export function ComponentsView({
 
           <div className="flex items-center justify-between text-slate-300 pt-1">
             <span>
-              {progress.component} ({progress.stage}): {progress.item_percent.toFixed(0)}%
+              {t(
+                'components.itemProgress',
+                {
+                  component: progress.component,
+                  stage: progress.stage,
+                  percent: progress.item_percent.toFixed(0),
+                },
+                locale
+              )}
             </span>
             <span className="text-slate-400 font-mono">
-              {formatBytesHuman(progress.item_completed_bytes)} /{' '}
-              {formatBytesHuman(progress.item_total_bytes)} · ETA{' '}
-              {formatEtaText(progress.item_eta_seconds)}
+              {t(
+                'components.itemBytesEta',
+                {
+                  done: formatBytesHuman(progress.item_completed_bytes),
+                  total: formatBytesHuman(progress.item_total_bytes),
+                  eta: formatEtaText(progress.item_eta_seconds),
+                },
+                locale
+              )}
             </span>
           </div>
           <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
@@ -635,12 +662,18 @@ export function ComponentsView({
         <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-4 text-xs flex flex-wrap items-center justify-between gap-3">
           <div className="text-slate-300 space-y-0.5">
             <div>
-              Lokasi Data:{' '}
+              {t('components.dataLocationLabel', undefined, locale)}{' '}
               <span className="font-mono text-slate-200">{diskStatus.data_root_redacted}</span>
             </div>
             <div className="text-slate-400">
-              Tersedia: {formatBytesHuman(diskStatus.available_bytes)} · Dibutuhkan min:{' '}
-              {formatBytesHuman(diskStatus.required_bytes)}
+              {t(
+                'components.diskSummary',
+                {
+                  available: formatBytesHuman(diskStatus.available_bytes),
+                  required: formatBytesHuman(diskStatus.required_bytes),
+                },
+                locale
+              )}
             </div>
           </div>
           <button

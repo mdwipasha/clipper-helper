@@ -433,7 +433,7 @@ export function RangePickerView({
                   onChange={(e) => handleToggleForceTimecodeOnly(e.target.checked)}
                   className="accent-amber-500"
                 />
-                <span>Force timecode-only</span>
+                <span>{t('range.forceTimecodeOnlyDev', undefined, locale)}</span>
               </label>
             )}
             <button
@@ -472,6 +472,7 @@ export function RangePickerView({
         {!isTimecodeOnlyActive ? (
           <div className="space-y-3">
             <BridgePlayer
+              locale={locale}
               ref={playerRef}
               bridgeUrl={previewConfig.bridge_url}
               protocolVersion={previewConfig.bridge_protocol_version}
@@ -578,14 +579,14 @@ export function RangePickerView({
             />
             <button
               type="button"
-              aria-label="Timeline start handle"
+              aria-label={t('range.timelineStartAria', undefined, locale)}
               onMouseDown={handleTimelineMouseDown('start')}
               className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-5 rounded bg-indigo-400 hover:bg-indigo-300 border border-slate-950 cursor-ew-resize"
               style={{ left: `${startPercent}%` }}
             />
             <button
               type="button"
-              aria-label="Timeline end handle"
+              aria-label={t('range.timelineEndAria', undefined, locale)}
               onMouseDown={handleTimelineMouseDown('end')}
               className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-5 rounded bg-emerald-400 hover:bg-emerald-300 border border-slate-950 cursor-ew-resize"
               style={{ left: `${endPercent}%` }}
@@ -685,7 +686,14 @@ export function RangePickerView({
               <span className="text-slate-200">
                 {t('range.clipDurationLabel', undefined, locale)}:{' '}
                 <strong className="font-mono text-white">
-                  {formatDurationHms(validation.durationSeconds)} ({validation.durationSeconds} dtk)
+                  {t(
+                    'range.clipDurationSummary',
+                    {
+                      hms: formatDurationHms(validation.durationSeconds),
+                      seconds: validation.durationSeconds,
+                    },
+                    locale
+                  )}
                 </strong>
               </span>
               <span data-testid="download-estimate-text" className="text-cyan-300 font-medium">
