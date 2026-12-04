@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod bundled_manifest;
 pub mod capabilities;
 pub mod captions;
 pub mod commands;

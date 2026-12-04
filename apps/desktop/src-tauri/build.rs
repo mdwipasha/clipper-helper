@@ -105,5 +105,229 @@ fn main() {
         .unwrap_or_else(|| "local".to_string());
     println!("cargo:rustc-env=CLIPPER_BUILD_ID={}", build_id);
 
+    println!("cargo:rerun-if-env-changed=CLIPPER_BUNDLED_COMPONENTS");
+    let bundled_csv = std::env::var("CLIPPER_BUNDLED_COMPONENTS")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "yt-dlp,qjs,ffmpeg,whisper-cli,ggml-small-q5_1.bin".to_string());
+    println!("cargo:rustc-env=CLIPPER_BUNDLED_COMPONENTS={}", bundled_csv);
+
+    println!("cargo:rerun-if-env-changed=CLIPPER_AUTO_COMPONENT_UPDATE_CHECK");
+    let auto_update = std::env::var("CLIPPER_AUTO_COMPONENT_UPDATE_CHECK")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s == "true" || s == "false")
+        .unwrap_or_else(|| "false".to_string());
+    println!(
+        "cargo:rustc-env=CLIPPER_AUTO_COMPONENT_UPDATE_CHECK={}",
+        auto_update
+    );
+
+    println!("cargo:rerun-if-changed=resources/components");
+    println!("cargo:rerun-if-changed=resources/models");
+
+    emit_bundled_manifest_json(&build_id, &bundled_csv);
+
     tauri_build::build();
+}
+
+#[derive(serde::Serialize)]
+struct BuildBundledFileEntry {
+    path: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+struct BuildBundledComponentEntry {
+    component: String,
+    version: String,
+    kind: String,
+    rel_root: String,
+    files: Vec<BuildBundledFileEntry>,
+    total_size_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+struct BuildBundledManifest {
+    schema: u32,
+    build_id: String,
+    bundled_config: Vec<String>,
+    components: Vec<BuildBundledComponentEntry>,
+}
+
+fn build_sha256_and_size(path: &std::path::Path) -> Result<(String, u64), std::io::Error> {
+    use sha2::Digest;
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut total = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    Ok((hex::encode(hasher.finalize()), total))
+}
+
+fn collect_build_files(
+    root: &std::path::Path,
+    sub: &std::path::Path,
+    out: &mut Vec<std::path::PathBuf>,
+) {
+    if !sub.is_dir() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(sub) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let p = entry.path();
+        println!("cargo:rerun-if-changed={}", p.display());
+        if p.is_dir() {
+            collect_build_files(root, &p, out);
+        } else if p.is_file() {
+            if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+}
+
+fn emit_bundled_manifest_json(build_id: &str, bundled_csv: &str) {
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"),
+    );
+    let resources_dir = manifest_dir.join("resources");
+    let configured: Vec<String> = bundled_csv
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let configured_set: std::collections::HashSet<&str> =
+        configured.iter().map(String::as_str).collect();
+
+    let mut entries: Vec<BuildBundledComponentEntry> = Vec::new();
+
+    let comps_dir = resources_dir.join("components");
+    if comps_dir.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&comps_dir) {
+            let mut comp_dirs: Vec<_> = rd.filter_map(Result::ok).collect();
+            comp_dirs.sort_by_key(|e| e.file_name());
+            for comp_entry in comp_dirs {
+                if !comp_entry.path().is_dir() {
+                    continue;
+                }
+                let comp_name = comp_entry.file_name().to_string_lossy().to_string();
+                if !configured_set.is_empty() && !configured_set.contains(comp_name.as_str()) {
+                    continue;
+                }
+                if let Ok(vrd) = std::fs::read_dir(comp_entry.path()) {
+                    let mut ver_dirs: Vec<_> = vrd.filter_map(Result::ok).collect();
+                    ver_dirs.sort_by_key(|e| e.file_name());
+                    for ver_entry in ver_dirs {
+                        let ver_path = ver_entry.path();
+                        if !ver_path.is_dir() {
+                            continue;
+                        }
+                        let version = ver_entry.file_name().to_string_lossy().to_string();
+                        let mut rel_files = Vec::new();
+                        collect_build_files(&ver_path, &ver_path, &mut rel_files);
+                        rel_files.sort();
+                        let mut files = Vec::new();
+                        let mut total_size = 0u64;
+                        for rel in rel_files {
+                            let abs = ver_path.join(&rel);
+                            let (sha256, size_bytes) = build_sha256_and_size(&abs)
+                                .unwrap_or_else(|e| panic!("Hash {:?}: {}", abs, e));
+                            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+                            total_size = total_size.saturating_add(size_bytes);
+                            files.push(BuildBundledFileEntry {
+                                path: rel_posix,
+                                sha256,
+                                size_bytes,
+                            });
+                        }
+                        if !files.is_empty() {
+                            entries.push(BuildBundledComponentEntry {
+                                component: comp_name.clone(),
+                                version: version.clone(),
+                                kind: "bin".to_string(),
+                                rel_root: format!("resources/components/{}/{}", comp_name, version),
+                                files,
+                                total_size_bytes: total_size,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let models_dir = resources_dir.join("models");
+    if models_dir.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&models_dir) {
+            let mut m_entries: Vec<_> = rd.filter_map(Result::ok).collect();
+            m_entries.sort_by_key(|e| e.file_name());
+            for m_entry in m_entries {
+                let m_path = m_entry.path();
+                if !m_path.is_file() {
+                    continue;
+                }
+                let fname = m_entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with('.') || !fname.ends_with(".bin") {
+                    continue;
+                }
+                if !configured_set.is_empty() && !configured_set.contains(fname.as_str()) {
+                    continue;
+                }
+                println!("cargo:rerun-if-changed={}", m_path.display());
+                let (sha256, size_bytes) = build_sha256_and_size(&m_path)
+                    .unwrap_or_else(|e| panic!("Hash {:?}: {}", m_path, e));
+                let version = format!(
+                    "{}-{}",
+                    fname.trim_end_matches(".bin"),
+                    &sha256[..8.min(sha256.len())]
+                );
+                entries.push(BuildBundledComponentEntry {
+                    component: fname.clone(),
+                    version,
+                    kind: "model".to_string(),
+                    rel_root: "resources/models".to_string(),
+                    files: vec![BuildBundledFileEntry {
+                        path: fname,
+                        sha256,
+                        size_bytes,
+                    }],
+                    total_size_bytes: size_bytes,
+                });
+            }
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        a.component
+            .cmp(&b.component)
+            .then(a.version.cmp(&b.version))
+    });
+
+    let manifest = BuildBundledManifest {
+        schema: 1,
+        build_id: build_id.to_string(),
+        bundled_config: configured,
+        components: entries,
+    };
+
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR missing"));
+    let out_path = out_dir.join("bundled-components.json");
+    let json = serde_json::to_string_pretty(&manifest).expect("Serialize bundled manifest");
+    std::fs::write(out_path, json).expect("Write bundled-components.json");
 }

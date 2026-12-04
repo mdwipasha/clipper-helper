@@ -1282,6 +1282,7 @@ pub fn rebuild_components_from_disk(
                 quarantine_reason: None,
                 installed_at: receipt.installed_at,
                 updated_at: now,
+                source: "downloaded".to_string(),
             });
         }
     }

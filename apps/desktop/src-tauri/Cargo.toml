@@ -17,6 +17,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+sha2 = "=0.10.8"
+hex = "=0.4.3"
 
 [dependencies]
 tauri = { version = "=2.12.7", features = ["protocol-asset"] }

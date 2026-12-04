@@ -31,6 +31,9 @@ build/
 
 # Downloaded pinned real component binaries & generated real DEV manifests
 tools/dev-fixtures/real/
+apps/desktop/src-tauri/resources/components/
+apps/desktop/src-tauri/resources/models/
+apps/desktop/src-tauri/resources/licenses/
 
 # Logs
 logs/

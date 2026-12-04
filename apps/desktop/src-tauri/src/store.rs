@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Current schema version. Bump this when adding new migrations.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
 pub const ERROR_EVENT_RETENTION_DAYS: u64 = 30;
 pub const ERROR_EVENT_MAX_ROWS: usize = 500;
@@ -58,6 +58,7 @@ pub struct ComponentRow {
     pub quarantine_reason: Option<String>,
     pub installed_at: u64,
     pub updated_at: u64,
+    pub source: String, // "bundled" | "downloaded" | "custom"
 }
 
 /// Persisted structured core error event row in SQLite `error_events` table.
@@ -453,6 +454,16 @@ impl LocalStore {
             tracing::info!("Database migrated to schema version 6");
         }
 
+        if version < 7 {
+            conn.execute_batch(MIGRATION_V7)
+                .map_err(|e| StoreError::MigrationFailed {
+                    version: 7,
+                    detail: e.to_string(),
+                })?;
+            conn.pragma_update(None, "user_version", 7)?;
+            tracing::info!("Database migrated to schema version 7");
+        }
+
         let final_version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if final_version != CURRENT_SCHEMA_VERSION {
             return Err(StoreError::MigrationFailed {
@@ -653,6 +664,7 @@ impl LocalStore {
             quarantine_reason: r.get(10)?,
             installed_at: r.get::<_, i64>(11)? as u64,
             updated_at: r.get::<_, i64>(12)? as u64,
+            source: r.get(13)?,
         })
     }
 
@@ -672,7 +684,7 @@ impl LocalStore {
         let mut stmt = conn.prepare_cached(
             "SELECT component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
+                    installed_at, updated_at, source
              FROM components
              WHERE component = ?1 AND version = ?2",
         )?;
@@ -692,7 +704,7 @@ impl LocalStore {
         let mut stmt = conn.prepare_cached(
             "SELECT component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
+                    installed_at, updated_at, source
              FROM components
              WHERE component = ?1 AND is_current = 1 AND status = 'installed'",
         )?;
@@ -712,7 +724,7 @@ impl LocalStore {
         let mut stmt = conn.prepare_cached(
             "SELECT component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
+                    installed_at, updated_at, source
              FROM components
              WHERE component = ?1 AND is_previous = 1 AND status = 'installed'",
         )?;
@@ -732,7 +744,7 @@ impl LocalStore {
         let mut stmt = conn.prepare_cached(
             "SELECT component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
+                    installed_at, updated_at, source
              FROM components
              WHERE component = ?1
              ORDER BY is_current DESC, is_previous DESC, installed_at DESC, manifest_sequence DESC",
@@ -749,7 +761,7 @@ impl LocalStore {
         let mut stmt = conn.prepare_cached(
             "SELECT component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
+                    installed_at, updated_at, source
              FROM components
              ORDER BY component ASC, is_current DESC, is_previous DESC, installed_at DESC",
         )?;
@@ -759,10 +771,10 @@ impl LocalStore {
         Ok(rows)
     }
 
-    /// Atomically promotes `(component, version)` to `is_current = 1` in a single transaction,
-    /// demoting any distinct previously current `installed` version to `is_previous = 1`.
+    /// Atomically promotes `(component, version)` to `is_current = 1` with explicit `source`
+    /// (`bundled` | `downloaded` | `custom`), demoting any distinct prior active version to `is_previous = 1`.
     #[allow(clippy::too_many_arguments)]
-    pub fn set_component_installed_current(
+    pub fn set_component_installed_current_with_source(
         &self,
         component: &str,
         version: &str,
@@ -772,6 +784,7 @@ impl LocalStore {
         files_json: &str,
         capability_report_json: Option<&str>,
         installed_at: u64,
+        source: &str,
     ) -> Result<(), StoreError> {
         let now = unix_now_secs() as i64;
         let mut conn = self.lock_conn()?;
@@ -798,7 +811,6 @@ impl LocalStore {
                  WHERE component = ?1 AND is_current = 1 AND status = 'installed'",
                 params![component, now],
             )?;
-            // Also clear any stray is_current=1 (e.g. from unexpected state) so partial index holds
             tx.execute(
                 "UPDATE components SET is_current = 0, updated_at = ?2
                  WHERE component = ?1 AND is_current = 1",
@@ -816,8 +828,8 @@ impl LocalStore {
             "INSERT INTO components (
                 component, version, kind, install_rel_path, status, is_current, is_previous,
                 manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                installed_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, 'installed', 1, 0, ?5, ?6, ?7, NULL, ?8, ?9)
+                installed_at, updated_at, source
+             ) VALUES (?1, ?2, ?3, ?4, 'installed', 1, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10)
              ON CONFLICT(component, version) DO UPDATE SET
                 kind = excluded.kind,
                 install_rel_path = excluded.install_rel_path,
@@ -828,7 +840,8 @@ impl LocalStore {
                 files_json = excluded.files_json,
                 capability_report_json = COALESCE(excluded.capability_report_json, components.capability_report_json),
                 quarantine_reason = NULL,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                source = excluded.source",
             params![
                 component,
                 version,
@@ -838,11 +851,49 @@ impl LocalStore {
                 files_json,
                 capability_report_json,
                 installed_at as i64,
-                now
+                now,
+                source
             ],
         )?;
 
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Atomically promotes `(component, version)` (`source = 'downloaded'`) to `is_current = 1`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_component_installed_current(
+        &self,
+        component: &str,
+        version: &str,
+        kind: &str,
+        install_rel_path: &str,
+        manifest_sequence: u64,
+        files_json: &str,
+        capability_report_json: Option<&str>,
+        installed_at: u64,
+    ) -> Result<(), StoreError> {
+        self.set_component_installed_current_with_source(
+            component,
+            version,
+            kind,
+            install_rel_path,
+            manifest_sequence,
+            files_json,
+            capability_report_json,
+            installed_at,
+            "downloaded",
+        )
+    }
+
+    /// Clears `is_current` on all installed rows for `component` so resolution falls back cleanly to the bundled tier.
+    pub fn deactivate_downloaded_component(&self, component: &str) -> Result<(), StoreError> {
+        let now = unix_now_secs() as i64;
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE components SET is_current = 0, updated_at = ?2 WHERE component = ?1 AND is_current = 1",
+            params![component, now],
+        )?;
         Ok(())
     }
 
@@ -1038,8 +1089,8 @@ impl LocalStore {
                 "INSERT INTO components (
                     component, version, kind, install_rel_path, status, is_current, is_previous,
                     manifest_sequence, files_json, capability_report_json, quarantine_reason,
-                    installed_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    installed_at, updated_at, source
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     r.component,
                     r.version,
@@ -1054,6 +1105,7 @@ impl LocalStore {
                     r.quarantine_reason,
                     r.installed_at as i64,
                     r.updated_at as i64,
+                    r.source,
                 ],
             )?;
         }
@@ -1261,6 +1313,7 @@ impl LocalStore {
             "caption_last_timing_mix",
             "caption_recent_runs",
             "first_run_notice_accepted",
+            "auto_component_update_check",
         ];
 
         let conn = self.lock_conn()?;
@@ -2606,6 +2659,13 @@ CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id, created_at DESC)
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at DESC);
 ";
 
+/// V7: Track component resolution provenance (`bundled` | `downloaded` | `custom`) in `components`.
+const MIGRATION_V7: &str = "
+ALTER TABLE components
+    ADD COLUMN source TEXT NOT NULL DEFAULT 'downloaded'
+    CHECK (source IN ('bundled', 'downloaded', 'custom'));
+";
+
 fn parse_job_output_dimensions(progress_json: Option<&str>) -> (Option<u32>, Option<u32>) {
     let Some(raw) = progress_json else {
         return (None, None);
@@ -3644,5 +3704,52 @@ mod tests {
 
         let (w, h) = parse_job_output_dimensions(Some(&progress_json));
         assert_eq!((w, h), (Some(1080), Some(1920)));
+    }
+
+    #[test]
+    fn test_v6_to_v7_forward_migration_adds_source_column() {
+        let (_dir, path) = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATION_V1).unwrap();
+            conn.execute_batch(MIGRATION_V2).unwrap();
+            conn.execute_batch(MIGRATION_V3).unwrap();
+            conn.execute_batch(MIGRATION_V4).unwrap();
+            conn.execute_batch(MIGRATION_V5).unwrap();
+            conn.execute_batch(MIGRATION_V6).unwrap();
+            conn.pragma_update(None, "user_version", 6).unwrap();
+            conn.execute(
+                "INSERT INTO components (component, version, kind, install_rel_path, status, is_current, is_previous, manifest_sequence, files_json, installed_at, updated_at)
+                 VALUES ('qjs', 'v0.18.0', 'bin', 'bin/qjs/v0.18.0', 'installed', 1, 0, 1, '[]', 1000, 1000)",
+                [],
+            )
+            .unwrap();
+        }
+        let store = LocalStore::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        let row = store
+            .get_current_component("qjs")
+            .unwrap()
+            .expect("qjs row");
+        assert_eq!(row.source, "downloaded");
+
+        store
+            .set_component_installed_current_with_source(
+                "yt-dlp",
+                "2026.10.26",
+                "bin",
+                "resources/components/yt-dlp/2026.10.26",
+                0,
+                "[]",
+                None,
+                1001,
+                "bundled",
+            )
+            .unwrap();
+        let bundled_row = store
+            .get_current_component("yt-dlp")
+            .unwrap()
+            .expect("yt-dlp row");
+        assert_eq!(bundled_row.source, "bundled");
     }
 }
