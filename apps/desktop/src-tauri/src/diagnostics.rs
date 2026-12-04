@@ -816,17 +816,22 @@ fn assemble_detail_section(
         for j in jobs {
             let vid = j.video_id.as_deref().unwrap_or("-");
             let err_tag = j.error_code.as_deref().unwrap_or("-");
+            let dim_tag = match (j.output_width, j.output_height) {
+                (Some(w), Some(h)) => format!(" dim={}x{}", w, h),
+                _ => String::new(),
+            };
             let _ = writeln!(
                 s,
                 "{}",
                 cap_list_line(
                     &format!(
-                        "- id={} kind={} status={} stage={} video_id={} err={}",
+                        "- id={} kind={} status={} stage={} video_id={}{} err={}",
                         j.id,
                         j.kind,
                         j.status,
                         j.stage.as_deref().unwrap_or("-"),
                         vid,
+                        dim_tag,
                         err_tag
                     ),
                     MAX_REPORT_LIST_LINE_CHARS
@@ -1574,5 +1579,64 @@ mod tests {
             "model=small-q5_1 | rtf=0.62 | dtw_ratio=0.96 | timingSource={dtw=18, interpolated=2, segment=0}"
         ));
         assert!(!bundle.full_text.contains("proj-secret-title"));
+    }
+
+    #[test]
+    fn test_export_job_dimensions_appear_in_diagnostics_report() {
+        let dir = TempDir::new().unwrap();
+        let ws = dir.path().to_path_buf();
+        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+
+        let parsed = crate::url_intake::parse_youtube_url("https://youtu.be/aqz-KE-bpKQ").unwrap();
+        let info = crate::probe::ProbeInfo {
+            id: "aqz-KE-bpKQ".to_string(),
+            title: "Diag Export Dim".to_string(),
+            channel: "Ch".to_string(),
+            duration_seconds: 60,
+            live_status: Some("not_live".to_string()),
+            availability: Some("public".to_string()),
+            playable_in_embed: true,
+            was_live: false,
+            is_live: false,
+            estimated_bytes_per_second: Some(150_000.0),
+            has_avc1_1080p: true,
+            preview_mode: crate::probe::PreviewMode::Embed,
+        };
+        let proj = crate::store::ProjectRepo::new(&store)
+            .create_from_probe(&parsed, &info)
+            .unwrap();
+        let job = crate::store::JobRepo::new(&store)
+            .create_queued(&proj.id, "export", "finalize", Some("idem-exp-diag-1"))
+            .unwrap();
+        crate::store::JobRepo::new(&store)
+            .mark_succeeded(
+                &job.id,
+                "finalize",
+                r#"{"detail":{"outputWidth":"1080","outputHeight":"1920"}}"#,
+            )
+            .unwrap();
+
+        let hw = mock_hw();
+        let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
+        let snapshot = resolver.diagnostics_snapshot().unwrap();
+        let speech_state = resolve_speech_model_state(&store, hw.ram_bytes_u64()).unwrap();
+        let encoder_status = get_encoder_status(&store, &hw).unwrap();
+
+        let bundle = build_diagnostics_report(
+            &ws,
+            &store,
+            &hw,
+            &snapshot,
+            &speech_state,
+            &encoder_status,
+            &DiagnosticsReportOptions {
+                user_note: String::new(),
+                include_video_ids: false,
+                app_version: "0.1.0-beta.1".into(),
+                crash_record: None,
+            },
+        );
+        assert!(bundle.full_text.contains("kind=export status=succeeded"));
+        assert!(bundle.full_text.contains("dim=1080x1920"));
     }
 }

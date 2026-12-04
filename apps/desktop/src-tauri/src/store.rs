@@ -97,6 +97,8 @@ pub struct SafeJobSummary {
     pub stage: Option<String>,
     pub error_code: Option<String>,
     pub video_id: Option<String>,
+    pub output_width: Option<u32>,
+    pub output_height: Option<u32>,
     pub created_at: u64,
     pub finished_at: Option<u64>,
     pub error_detail_redacted: Option<String>,
@@ -1284,7 +1286,7 @@ impl LocalStore {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare_cached(
             "SELECT j.id, j.kind, j.status, j.stage, j.error_code, j.error_detail,
-                    j.created_at, j.finished_at, p.source_video_id
+                    j.created_at, j.finished_at, p.source_video_id, j.progress_json
              FROM jobs j
              LEFT JOIN projects p ON p.id = j.project_id
              ORDER BY j.created_at DESC
@@ -1298,6 +1300,9 @@ impl LocalStore {
                 None
             };
             let raw_err: Option<String> = r.get(5)?;
+            let raw_progress: Option<String> = r.get(9)?;
+            let (output_width, output_height) =
+                parse_job_output_dimensions(raw_progress.as_deref());
             Ok(SafeJobSummary {
                 id: r.get(0)?,
                 kind: r.get(1)?,
@@ -1305,6 +1310,8 @@ impl LocalStore {
                 stage: r.get(3)?,
                 error_code: r.get(4)?,
                 video_id: valid_vid,
+                output_width,
+                output_height,
                 created_at: r.get::<_, i64>(6)? as u64,
                 finished_at: r.get::<_, Option<i64>>(7)?.map(|v| v as u64),
                 error_detail_redacted: raw_err.map(|e| crate::security::redact_sensitive_text(&e)),
@@ -2599,6 +2606,31 @@ CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id, created_at DESC)
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at DESC);
 ";
 
+fn parse_job_output_dimensions(progress_json: Option<&str>) -> (Option<u32>, Option<u32>) {
+    let Some(raw) = progress_json else {
+        return (None, None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return (None, None);
+    };
+    let detail = &val["detail"];
+    let parse_dim = |primary: &str, alt: &str| -> Option<u32> {
+        detail
+            .get(primary)
+            .or_else(|| detail.get(alt))
+            .and_then(|v| {
+                v.as_u64()
+                    .map(|n| n as u32)
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<u32>().ok()))
+            })
+            .filter(|n| *n > 0)
+    };
+    (
+        parse_dim("outputWidth", "width"),
+        parse_dim("outputHeight", "height"),
+    )
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -3566,5 +3598,51 @@ mod tests {
         assert_eq!(summary.last_model.as_deref(), Some("small-q5_1"));
         // edit_rate = (3 + 1 + 2) / 40 = 0.15
         assert!((summary.edit_rate() - 0.15).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_recent_job_summaries_extract_export_dimensions() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = LocalStore::open(&tmp.path().join("clipper.db")).unwrap();
+        let parsed = crate::url_intake::parse_youtube_url("https://youtu.be/dQw4w9WgXcQ").unwrap();
+        let info = crate::probe::ProbeInfo {
+            id: "dQw4w9WgXcQ".to_string(),
+            title: "Dim Test".to_string(),
+            channel: "Ch".to_string(),
+            duration_seconds: 120,
+            live_status: Some("not_live".to_string()),
+            availability: Some("public".to_string()),
+            playable_in_embed: true,
+            was_live: false,
+            is_live: false,
+            estimated_bytes_per_second: Some(150_000.0),
+            has_avc1_1080p: true,
+            preview_mode: crate::probe::PreviewMode::Embed,
+        };
+        let proj = ProjectRepo::new(&store)
+            .create_from_probe(&parsed, &info)
+            .unwrap();
+        let job = JobRepo::new(&store)
+            .create_queued(&proj.id, "export", "finalize", Some("idem-dim-1"))
+            .unwrap();
+        let progress_json = serde_json::json!({
+            "detail": {
+                "outputWidth": "1080",
+                "outputHeight": "1920",
+                "fileSizeBytes": "2048000"
+            }
+        })
+        .to_string();
+        JobRepo::new(&store)
+            .mark_succeeded(&job.id, "finalize", &progress_json)
+            .unwrap();
+
+        let summaries = store.list_recent_job_summaries(10, true).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].output_width, Some(1080));
+        assert_eq!(summaries[0].output_height, Some(1920));
+
+        let (w, h) = parse_job_output_dimensions(Some(&progress_json));
+        assert_eq!((w, h), (Some(1080), Some(1920)));
     }
 }

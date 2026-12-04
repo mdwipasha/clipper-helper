@@ -807,6 +807,10 @@ fn ffprobe_video_frame_count_and_durations(
         .iter()
         .find(|s| s["codec_type"] == "video")
         .expect("video stream");
+    let out_w = v_stream["width"].as_u64().expect("video stream width") as u32;
+    let out_h = v_stream["height"].as_u64().expect("video stream height") as u32;
+    assert_eq!(out_w, 1080, "Exported video width must be 1080");
+    assert_eq!(out_h, 1920, "Exported video height must be 1920");
     let frames = v_stream["nb_read_frames"]
         .as_str()
         .and_then(|s| s.parse::<u64>().ok())

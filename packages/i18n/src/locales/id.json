@@ -453,7 +453,7 @@
       "cancelledNotice": "Ekspor dibatalkan.",
       "historyTitle": "Riwayat Ekspor",
       "historyEmpty": "Belum ada ekspor untuk proyek ini.",
-      "historyItem": "{date} · {size} · {encoder}",
+      "historyItem": "{date} · {dimensions} · {size} · {encoder}",
       "statusSucceeded": "Berhasil",
       "statusFailed": "Gagal",
       "statusCancelled": "Dibatalkan",

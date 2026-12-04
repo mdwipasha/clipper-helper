@@ -130,6 +130,9 @@ export function ExportPanel({
               }
             }
             const histSize = Number(histDetail.fileSizeBytes ?? '0');
+            const histWidth = histDetail.outputWidth ?? histDetail.width ?? '';
+            const histHeight = histDetail.outputHeight ?? histDetail.height ?? '';
+            const histDimensions = histWidth && histHeight ? `${histWidth}×${histHeight}` : '—';
             const histEncoder = histDetail.encoder ?? '—';
             const histPath = histDetail.outputPath ?? '';
             const histDate = histJob.finished_at
@@ -153,6 +156,7 @@ export function ExportPanel({
                       'editor.export.historyItem',
                       {
                         date: histDate,
+                        dimensions: histDimensions,
                         size: histSize > 0 ? formatBytesHuman(histSize) : '—',
                         encoder: histEncoder,
                       },
@@ -350,6 +354,9 @@ export function ExportPanel({
   const outputPath = detail.outputPath ?? '';
   const fileSizeBytes = Number(detail.fileSizeBytes ?? '0');
   const durationMs = Number(detail.durationMs ?? '0');
+  const outputWidth = detail.outputWidth ?? detail.width ?? '1080';
+  const outputHeight = detail.outputHeight ?? detail.height ?? '1920';
+  const outputFps = detail.outputFps ?? '60';
   const encoder = detail.encoder ?? '';
   const preset = detail.preset ?? '';
   const renderSpeed = detail.renderXRealtime ?? '';
@@ -583,9 +590,9 @@ export function ExportPanel({
                 {t(
                   'editor.export.successMeta',
                   {
-                    width: '1080',
-                    height: '1920',
-                    fps: '30',
+                    width: outputWidth,
+                    height: outputHeight,
+                    fps: outputFps,
                     codec: encoder || 'h264',
                     size: formatBytesHuman(fileSizeBytes),
                   },

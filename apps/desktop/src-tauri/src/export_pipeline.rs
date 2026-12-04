@@ -1630,6 +1630,9 @@ pub async fn execute_export_job(
     detail.insert("outputPath".to_string(), outcome.output_path.clone());
     detail.insert("fileSizeBytes".to_string(), file_size.to_string());
     detail.insert("durationMs".to_string(), total_duration_ms.to_string());
+    detail.insert("outputWidth".to_string(), outcome.width.to_string());
+    detail.insert("outputHeight".to_string(), outcome.height.to_string());
+    detail.insert("outputFps".to_string(), outcome.fps.to_string());
     detail.insert("encoder".to_string(), outcome.encoder_used.clone());
     detail.insert("preset".to_string(), outcome.preset_used.clone());
     detail.insert("renderXRealtime".to_string(), format!("{:.2}", x_realtime));
@@ -2119,6 +2122,11 @@ mod tests {
         assert!(final_path.starts_with(&out_dir));
         assert_eq!(outcome.width, 1080);
         assert_eq!(outcome.height, 1920);
+        let persisted_job = JobRepo::new(&store).get(&job.id).unwrap().unwrap();
+        let prog: serde_json::Value =
+            serde_json::from_str(persisted_job.progress_json.as_deref().unwrap()).unwrap();
+        assert_eq!(prog["detail"]["outputWidth"], "1080");
+        assert_eq!(prog["detail"]["outputHeight"], "1920");
         assert_eq!(outcome.fps, 30);
         assert_eq!(outcome.encoder_used, "h264_nvenc");
         assert!(!job_temp_dir(&ws, &job.id).unwrap().exists());
@@ -2513,6 +2521,7 @@ mod tests {
             .set_setting(crate::resolver::SETTING_CUSTOM_FFMPEG_WARNING, "true")
             .unwrap();
 
+        let live_job_id = job.id.clone();
         let out_dir = ws.join("exports_live");
         let outcome = execute_export_job(ExportRunParams {
             ws_root: ws.clone(),
@@ -2555,6 +2564,22 @@ mod tests {
         assert!(out_probe.status.success(), "ffprobe exported MP4 failed");
         let out_probe_json: serde_json::Value =
             serde_json::from_slice(&out_probe.stdout).expect("parse export ffprobe JSON");
+        let out_video = out_probe_json["streams"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|s| s["codec_type"] == "video"))
+            .expect("exported MP4 must contain a video stream");
+        let out_w = out_video["width"].as_u64().expect("video stream width") as u32;
+        let out_h = out_video["height"].as_u64().expect("video stream height") as u32;
+        assert_eq!(out_w, 1080, "Exported video width must be 1080");
+        assert_eq!(out_h, 1920, "Exported video height must be 1920");
+        assert_eq!(outcome.width, 1080);
+        assert_eq!(outcome.height, 1920);
+
+        let persisted_live = JobRepo::new(&store).get(&live_job_id).unwrap().unwrap();
+        let live_prog: serde_json::Value =
+            serde_json::from_str(persisted_live.progress_json.as_deref().unwrap()).unwrap();
+        assert_eq!(live_prog["detail"]["outputWidth"], "1080");
+        assert_eq!(live_prog["detail"]["outputHeight"], "1920");
         eprintln!(
             "[LIVE_EXPORT] path={} bytes={} encoder={} preset={} x_realtime={:.2}",
             outcome.output_path,

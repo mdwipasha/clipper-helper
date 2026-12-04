@@ -402,6 +402,9 @@ describe('ExportPanel & Editor export integration', () => {
         outputPath: 'C:\\Users\\Test\\Videos\\ClipperHelper\\Podcast_20261202.mp4',
         fileSizeBytes: '8388608',
         durationMs: '15000',
+        outputWidth: '1080',
+        outputHeight: '1920',
+        outputFps: '60',
         encoder: 'h264_amf',
         preset: 'standard',
         renderXRealtime: '2.85',
@@ -438,6 +441,7 @@ describe('ExportPanel & Editor export integration', () => {
     expect(screen.getByTestId('export-success-card')).toHaveTextContent('1080×1920');
     expect(screen.getByTestId('export-success-card')).toHaveTextContent('8.0 MB');
     expect(screen.getByTestId('export-history-details')).toHaveTextContent('Riwayat Ekspor (1)');
+    expect(screen.getByTestId('export-history-details')).toHaveTextContent('1080×1920');
 
     await user.click(screen.getByTestId('btn-open-export-folder'));
     expect(onOpenFolder).toHaveBeenCalledWith('C:\\Users\\Test\\Videos\\ClipperHelper');

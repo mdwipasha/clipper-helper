@@ -453,7 +453,7 @@
       "cancelledNotice": "Export cancelled.",
       "historyTitle": "Export History",
       "historyEmpty": "No exports for this project yet.",
-      "historyItem": "{date} · {size} · {encoder}",
+      "historyItem": "{date} · {dimensions} · {size} · {encoder}",
       "statusSucceeded": "Succeeded",
       "statusFailed": "Failed",
       "statusCancelled": "Cancelled",
