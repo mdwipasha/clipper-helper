@@ -793,7 +793,7 @@ fn ffprobe_video_frame_count_and_durations(
             "error",
             "-count_frames",
             "-show_entries",
-            "stream=codec_type,nb_read_frames,duration,channels:format=duration",
+            "stream=codec_type,width,height,nb_read_frames,duration,channels:format=duration",
             "-of",
             "json",
             &path.to_string_lossy(),
