@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComponentsView } from '../components/ComponentsView';
@@ -25,10 +25,12 @@ vi.mock('../ipc/bindings', async () => {
     commands: {
       ...actual.commands,
       fetchComponentsManifest: vi.fn(),
+      installComponent: vi.fn(),
       installAllRequiredComponents: vi.fn(),
       selectCustomDataRoot: vi.fn(),
       verifyComponent: vi.fn(),
       repairComponent: vi.fn(),
+      rollbackComponentToBundled: vi.fn(),
       retryQuarantinedComponent: vi.fn(),
     },
   };
@@ -157,7 +159,7 @@ describe('ComponentsView', () => {
     vi.clearAllMocks();
   });
 
-  it('renders plain-language capability + model hash verified + neutral offline Retry', async () => {
+  it('renders Pembaruan komponen header, bundled/downloaded badges, idle note, and offline repair/rollback', async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     vi.mocked(commands.fetchComponentsManifest).mockResolvedValue({
@@ -169,36 +171,74 @@ describe('ComponentsView', () => {
         components: [],
       },
     });
+    vi.mocked(commands.rollbackComponentToBundled).mockResolvedValue({
+      status: 'ok',
+      data: '9.0.1',
+    });
+
+    const ov = buildOverview();
+    ov.diagnostics.components[0]!.can_rollback_to_bundled = true;
 
     render(
       <ComponentsView
         locale="id"
-        overview={buildOverview()}
+        overview={ov}
         onRefreshOverview={onRefresh}
         onOpenDiagnostics={vi.fn()}
       />
     );
 
-    // Offline state is neutral and provides Retry
-    const offlineBanner = screen.getByTestId('components-offline-banner');
-    expect(offlineBanner).toHaveTextContent('Server komponen belum terjangkau');
+    expect(screen.getByRole('heading', { name: 'Pembaruan komponen' })).toBeInTheDocument();
+    // Clean default startup shows quiet idle updates notice without scary error banner
+    expect(screen.getByTestId('components-updates-idle')).toHaveTextContent(
+      'Paket bawaan siap digunakan'
+    );
+    expect(screen.queryByTestId('components-offline-banner')).not.toBeInTheDocument();
 
-    // Clean single 'v' prefix and model says "Hash terverifikasi"
+    // Clean single 'v' prefix, source badges, and model says "Hash terverifikasi"
     const ffmpegRow = screen.getByTestId('component-row-ffmpeg');
     expect(ffmpegRow).toHaveTextContent('v9.0.2');
     expect(ffmpegRow).not.toHaveTextContent('vv9.0.2');
-    expect(ffmpegRow).toHaveTextContent('Siap dipakai');
+    expect(ffmpegRow).toHaveTextContent('Siap');
+    expect(screen.getByTestId('component-source-ffmpeg')).toHaveTextContent('Diunduh');
 
     const modelRow = screen.getByTestId('component-row-ggml-small-q5_1.bin');
     expect(modelRow).toHaveTextContent('Hash terverifikasi');
+    expect(screen.getByTestId('component-source-ggml-small-q5_1.bin')).toHaveTextContent('Bawaan');
+
+    // Offline Repair button is available even without manifest & restores from bundled seed
+    vi.mocked(commands.repairComponent).mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        component: 'ggml-small-q5_1.bin',
+        version: 'small-q5_1-sha1234',
+        intact: true,
+        repaired: true,
+        error_code: null,
+        message: 'Komponen dipulihkan dan diverifikasi dari paket bawaan (offline).',
+        capability_report: null,
+      },
+    });
+    await user.click(within(modelRow).getByRole('button', { name: 'Perbaiki' }));
+    expect(commands.repairComponent).toHaveBeenCalledWith(
+      'ggml-small-q5_1.bin',
+      'small-q5_1-sha1234'
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/paket bawaan \(luring\)/)).toBeInTheDocument();
+    });
+
+    // Revert to bundled action switches back to bundled seed
+    await user.click(screen.getByRole('button', { name: 'Kembalikan ke versi bawaan' }));
+    expect(commands.rollbackComponentToBundled).toHaveBeenCalledWith('ffmpeg');
 
     // Detail drawer toggles capability info ("Encoder di build:")
     await user.click(screen.getByRole('button', { name: 'Detail' }));
     expect(ffmpegRow).toHaveTextContent('Encoder di build: h264_nvenc, h264_mf');
 
-    await user.click(screen.getAllByRole('button', { name: 'Coba Lagi' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Periksa pembaruan' }));
     expect(commands.fetchComponentsManifest).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
 
     // Verify action translates English core verification banner into Indonesian
     vi.mocked(commands.verifyComponent).mockResolvedValueOnce({
@@ -235,6 +275,12 @@ describe('ComponentsView', () => {
     });
 
     const lowDiskOverview = buildOverview({
+      manifest: {
+        sequence: 1,
+        channel: 'beta',
+        generated_at: '2026-12-07T00:00:00Z',
+        components: [],
+      },
       disk_space: {
         available_bytes: 0.5 * 1024 * 1024 * 1024,
         required_bytes: 2.0 * 1024 * 1024 * 1024,
@@ -306,7 +352,7 @@ describe('ComponentsView', () => {
       />
     );
 
-    await user.click(screen.getAllByRole('button', { name: 'Coba Lagi' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Periksa pembaruan' }));
     expect(screen.getByTestId('components-offline-banner')).toBeInTheDocument();
     expect(screen.queryByTestId('shared-error-banner')).not.toBeInTheDocument();
 

@@ -110,6 +110,9 @@ export function ComponentsView({
     if (msg.includes('Model re-downloaded and hash verified')) {
       return t('components.repairSuccessModel', { component: outcome.component }, locale);
     }
+    if (msg.includes('paket bawaan (offline)') || msg.includes('paket bawaan')) {
+      return t('components.repairSuccessBundled', { component: outcome.component }, locale);
+    }
     if (msg.includes('Component repaired and verified')) {
       return t('components.repairSuccessComponent', { component: outcome.component }, locale);
     }
@@ -205,6 +208,47 @@ export function ComponentsView({
     }
   };
 
+  const handleInstallSingle = async (component: string, version: string) => {
+    setBusy(true);
+    setActionError(null);
+    setStatusMessage(null);
+    setProgress(null);
+    try {
+      const res = await commands.installComponent(component, version);
+      if (res.status === 'ok') {
+        setStatusMessage(t('components.installAllSummary', { installed: 1, skipped: 0 }, locale));
+        await onRefreshOverview(effectiveOverrideUrl);
+      } else {
+        setActionError(res.error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRollbackToBundled = async (component: string) => {
+    setBusy(true);
+    setActionError(null);
+    setStatusMessage(null);
+    try {
+      const res = await commands.rollbackComponentToBundled(component);
+      if (res.status === 'ok') {
+        setStatusMessage(
+          t(
+            'components.rollbackBundledSuccess',
+            { component, version: formatComponentVersion(res.data) },
+            locale
+          )
+        );
+        await onRefreshOverview(effectiveOverrideUrl);
+      } else {
+        setActionError(res.error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleVerify = async (component: string) => {
     setBusy(true);
     setActionError(null);
@@ -274,9 +318,8 @@ export function ComponentsView({
   const reqBytes = actionError?.disk_bounds?.required_bytes ?? diskStatus?.required_bytes ?? 0;
 
   const showNeutralOfflineBanner =
-    !overview?.manifest ||
-    manifestError?.code === 'E_NET_OFFLINE' ||
-    manifestError?.code === 'E_NET_TIMEOUT';
+    manifestError?.code === 'E_NET_OFFLINE' || manifestError?.code === 'E_NET_TIMEOUT';
+  const showIdleUpdatesNote = !overview?.manifest && !manifestError;
 
   const criticalManifestError: ErrorBannerModel | null =
     manifestError &&
@@ -321,18 +364,20 @@ export function ComponentsView({
               onClick={() => void handleFetchManifest()}
               className="bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-600 text-slate-100 text-xs font-medium px-3 py-2 rounded-lg transition"
             >
-              {t('components.retry', undefined, locale)}
+              {t('components.checkUpdates', undefined, locale)}
             </button>
-            <button
-              type="button"
-              disabled={busy || isDiskBlocked || !overview?.manifest}
-              onClick={() => void handleInstallAll()}
-              className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition"
-            >
-              {busy
-                ? t('components.installing', undefined, locale)
-                : t('components.installAll', undefined, locale)}
-            </button>
+            {overview?.manifest && (
+              <button
+                type="button"
+                disabled={busy || isDiskBlocked}
+                onClick={() => void handleInstallAll()}
+                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition"
+              >
+                {busy
+                  ? t('components.installing', undefined, locale)
+                  : t('components.installAll', undefined, locale)}
+              </button>
+            )}
           </div>
         </div>
 
@@ -353,7 +398,24 @@ export function ComponentsView({
         )}
       </div>
 
-      {/* Neutral offline state with Retry */}
+      {/* Quiet default note when automatic startup update check is disabled */}
+      {showIdleUpdatesNote && (
+        <div
+          data-testid="components-updates-idle"
+          className="bg-slate-900/50 border border-slate-700/70 rounded-lg p-4 text-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <div className="font-semibold text-slate-100">
+              {t('components.idleUpdatesTitle', undefined, locale)}
+            </div>
+            <div className="text-slate-300">
+              {t('components.idleUpdatesBody', undefined, locale)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Neutral offline state with Retry (only when user manually checked offline) */}
       {showNeutralOfflineBanner && (
         <div
           data-testid="components-offline-banner"
@@ -539,6 +601,19 @@ export function ComponentsView({
           const capReport = activeVerInfo?.capability_report ?? null;
           const isMissing = Boolean(summary?.missing_advice) || !currentVer;
           const detailsOpen = Boolean(expandedDetails[name]);
+          const sourceLabel =
+            summary?.active_source === 'bundled'
+              ? t('components.sourceBundled', undefined, locale)
+              : summary?.active_source === 'custom'
+                ? t('components.sourceCustom', undefined, locale)
+                : summary?.active_source === 'downloaded' || summary?.active_source === 'managed'
+                  ? t('components.sourceDownloaded', undefined, locale)
+                  : null;
+          const hasManifestUpdate = Boolean(
+            manifestItem && currentVer && manifestItem.version !== currentVer
+          );
+          const canInstallFromManifest = Boolean(manifestItem && !currentVer);
+          const canRepair = Boolean(summary?.bundled_version || overview?.manifest);
 
           const plainStatusLabel = isMissing
             ? t('components.statusMissing', undefined, locale)
@@ -569,7 +644,15 @@ export function ComponentsView({
                   >
                     {plainStatusLabel}
                   </span>
-                  {manifestItem && !currentVer && (
+                  {sourceLabel && !isMissing && (
+                    <span
+                      data-testid={`component-source-${name}`}
+                      className="px-2 py-0.5 rounded text-[11px] bg-slate-800 text-slate-300 border border-slate-700"
+                    >
+                      {sourceLabel}
+                    </span>
+                  )}
+                  {manifestItem && (!currentVer || hasManifestUpdate) && (
                     <span className="text-slate-400">
                       ({formatComponentVersion(manifestItem.version)} ·{' '}
                       {formatBytesHuman(manifestItem.size_bytes)})
@@ -603,16 +686,40 @@ export function ComponentsView({
                     </button>
                   )}
 
-                  {overview?.manifest && (
+                  {canRepair && (
                     <button
                       type="button"
-                      disabled={busy || isDiskBlocked}
+                      disabled={busy}
                       onClick={() =>
                         void handleRepair(name, manifestItem?.version ?? currentVer ?? null)
                       }
                       className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-2.5 py-1 rounded transition"
                     >
                       {t('components.repair', undefined, locale)}
+                    </button>
+                  )}
+
+                  {summary?.can_rollback_to_bundled && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRollbackToBundled(name)}
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 px-2.5 py-1 rounded transition"
+                    >
+                      {t('components.rollbackToBundled', undefined, locale)}
+                    </button>
+                  )}
+
+                  {manifestItem && (hasManifestUpdate || canInstallFromManifest) && (
+                    <button
+                      type="button"
+                      disabled={busy || isDiskBlocked}
+                      onClick={() => void handleInstallSingle(name, manifestItem.version)}
+                      className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-2.5 py-1 rounded transition font-medium"
+                    >
+                      {hasManifestUpdate
+                        ? t('components.updateButton', undefined, locale)
+                        : t('components.installSingle', undefined, locale)}
                     </button>
                   )}
                 </div>

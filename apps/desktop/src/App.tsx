@@ -96,15 +96,19 @@ export function App() {
           commands.getSettingsOverview(),
           commands.getPreviewConfig().catch(() => DEFAULT_PREVIEW_CONFIG),
         ]);
-        if (ovRes.status === 'ok') setOverview(ovRes.data);
         if (setRes.status === 'ok') setSettings(setRes.data);
         if (prevCfg) setPreviewConfig(prevCfg);
         await refreshJobs();
-        // Best-effort non-blocking manifest check on startup (falls back cleanly to neutral offline state)
-        const manifestRes = await commands.fetchComponentsManifest(null);
-        if (manifestRes.status === 'ok') {
-          const refreshed = await commands.getComponentsOverview(null);
-          if (refreshed.status === 'ok') setOverview(refreshed.data);
+        if (ovRes.status === 'ok') {
+          setOverview(ovRes.data);
+          // Automatic update check stays disabled until configured release channel exists
+          if (ovRes.data.auto_update_check_enabled) {
+            const manifestRes = await commands.fetchComponentsManifest(null);
+            if (manifestRes.status === 'ok') {
+              const refreshed = await commands.getComponentsOverview(null);
+              if (refreshed.status === 'ok') setOverview(refreshed.data);
+            }
+          }
         }
       }
     } catch (err: unknown) {

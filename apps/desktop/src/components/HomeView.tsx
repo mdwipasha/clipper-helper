@@ -54,7 +54,7 @@ export function HomeView({
   const required = overview?.required_components ?? [];
   const installedNames = new Set(
     (overview?.diagnostics.components ?? [])
-      .filter((c) => Boolean(c.current_version))
+      .filter((c) => Boolean(c.current_version) && c.active_source !== 'missing')
       .map((c) => c.component)
   );
   const allReady = required.length > 0 && required.every((name) => installedNames.has(name));

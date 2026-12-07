@@ -352,9 +352,8 @@ describe('App startup DataRoot recovery', () => {
     expect(await screen.findByTestId('editor-view')).toHaveTextContent('Siap Diedit Dari Beranda');
   });
 
-  it('requires first-run notice acknowledgement ("Saya mengerti") and lets users re-read from Pengaturan', async () => {
-    const user = userEvent.setup();
-    const baseSettings: SettingsOverview = {
+  function makeFirstRunSettings(): SettingsOverview {
+    return {
       language: 'id',
       speech_state: {
         active_model: 'base',
@@ -396,6 +395,11 @@ describe('App startup DataRoot recovery', () => {
       is_onedrive: false,
       first_run_notice_accepted: false,
     };
+  }
+
+  it('requires first-run notice acknowledgement ("Saya mengerti") and lets users re-read from Pengaturan', async () => {
+    const user = userEvent.setup();
+    const baseSettings = makeFirstRunSettings();
 
     vi.mocked(commands.getAppInfo).mockResolvedValue({
       name: 'ClipperHelper',
@@ -462,5 +466,96 @@ describe('App startup DataRoot recovery', () => {
     await user.click(screen.getByRole('button', { name: 'Pengaturan' }));
     await user.click(await screen.findByTestId('settings-open-first-run-notice-btn'));
     expect(await screen.findByTestId('first-run-notice-modal')).toBeInTheDocument();
+  });
+
+  it('starts offline with bundled components Siap and skips automatic manifest fetch when auto_update_check_enabled is false', async () => {
+    const user = userEvent.setup();
+    vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
+      is_initialized: true,
+      root: 'C:\\Users\\Test\\AppData\\Local\\ClipperHelper',
+      error_code: null,
+      error_message: null,
+      configured_root_unreachable: false,
+      unreachable_root_redacted: null,
+    });
+    vi.mocked(commands.getComponentsOverview).mockResolvedValue({
+      status: 'ok',
+      data: {
+        diagnostics: {
+          custom_ffmpeg: {
+            enabled: false,
+            configured_path: null,
+            redacted_path: null,
+            warning_flag: false,
+            warning_message: null,
+            warnings: [],
+            file_present: false,
+            fallback_active: false,
+            capability_report: null,
+          },
+          pending_deferred_deletes: 0,
+          components: ['yt-dlp', 'qjs', 'ffmpeg', 'whisper-cli', 'ggml-small-q5_1.bin'].map(
+            (name) => ({
+              component: name,
+              kind: name.startsWith('ggml-') ? 'model' : 'bin',
+              current_version: '1.0.0',
+              previous_version: null,
+              bundled_version: '1.0.0',
+              can_rollback_to_bundled: false,
+              active_source: 'bundled',
+              active_path: `resources/components/${name}`,
+              versions: [],
+              missing_advice: null,
+            })
+          ),
+        },
+        required_components: ['yt-dlp', 'qjs', 'ffmpeg', 'whisper-cli', 'ggml-small-q5_1.bin'],
+        manifest: null,
+        manifest_url_config: {
+          url: 'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json',
+          sig_url:
+            'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json.sig',
+          can_override_in_ui: false,
+        },
+        disk_space: {
+          available_bytes: 20_000_000_000,
+          required_bytes: 1_000_000_000,
+          sufficient: true,
+          data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+          is_default_data_root: true,
+          is_onedrive: false,
+        },
+        speech_model: {
+          active_model: 'small-q5_1',
+          recommended_model: 'small-q5_1',
+          is_user_override: false,
+          downgrade_suggested: false,
+          suggested_lighter_model: null,
+          consecutive_slow_runs: 0,
+          options: [],
+        },
+        auto_update_check_enabled: false,
+      },
+    });
+    const baseSettings = makeFirstRunSettings();
+    vi.mocked(commands.getSettingsOverview).mockResolvedValue({
+      status: 'ok',
+      data: baseSettings,
+    });
+    vi.mocked(commands.updateSettings).mockResolvedValue({
+      status: 'ok',
+      data: { ...baseSettings, first_run_notice_accepted: true },
+    });
+
+    render(<App />);
+    await screen.findByTestId('first-run-notice-modal');
+    expect(commands.fetchComponentsManifest).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('first-run-accept-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('first-run-notice-modal')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('home-components-gate')).not.toBeInTheDocument();
+      expect(screen.getByText('Komponen inti siap digunakan (bawaan).')).toBeInTheDocument();
+    });
   });
 });

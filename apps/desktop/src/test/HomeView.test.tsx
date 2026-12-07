@@ -618,8 +618,17 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
     });
   });
 
-  it('shows "Pasang komponen dulu" gate and disables probe/download actions when components are missing', async () => {
+  it('shows bundled components as Siap without gate when ready, and shows "Pasang komponen dulu" with Perbaiki CTA when missing', async () => {
     const user = userEvent.setup();
+    const readyOverview = buildReadyOverview();
+    const readyView = render(
+      <HomeView locale="id" overview={readyOverview} settings={null} onNavigate={onNavigate} />
+    );
+    expect(readyView.queryByTestId('home-components-gate')).not.toBeInTheDocument();
+    expect(readyView.container).toHaveTextContent('Siap');
+    expect(readyView.container).toHaveTextContent('Komponen inti siap digunakan');
+    readyView.unmount();
+
     const missingOverview = buildReadyOverview();
     missingOverview.diagnostics.components = missingOverview.diagnostics.components.filter(
       (c) => c.component !== 'ffmpeg'
@@ -631,10 +640,12 @@ describe('HomeView (M1.2 intake + probe + recent projects)', () => {
 
     const gate = screen.getByTestId('home-components-gate');
     expect(gate).toHaveTextContent('Pasang komponen dulu');
+    const gateBtn = screen.getByTestId('home-gate-components-btn');
+    expect(gateBtn).toHaveTextContent('Perbaiki');
     expect(screen.getByLabelText('Link Video YouTube')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cek link' })).toBeDisabled();
 
-    await user.click(screen.getByTestId('home-gate-components-btn'));
+    await user.click(gateBtn);
     expect(onNavigate).toHaveBeenCalledWith('components');
   });
 });
