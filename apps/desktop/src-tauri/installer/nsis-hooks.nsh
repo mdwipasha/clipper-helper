@@ -89,7 +89,7 @@
   IfFileExists "$0\*.*" 0 _clipper_check_default
     MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 \
       "ClipperHelper stores data in a custom folder outside the default location:$\r$\n$\r$\n$0$\r$\n$\r$\nDo you want to PERMANENTLY DELETE this custom data folder (models, projects, clips, and settings)?$\r$\nClick No to KEEP your data (recommended)." \
-      IDYES _clipper_delete_custom IDNO _clipper_check_default
+      /SD IDNO IDYES _clipper_delete_custom IDNO _clipper_check_default
   _clipper_delete_custom:
     RMDir /r "$0"
 
@@ -97,7 +97,7 @@
   IfFileExists "$LOCALAPPDATA\ClipperHelper\*.*" 0 _clipper_uninst_done
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \
       "Do you also want to delete ClipperHelper's default data folder?$\r$\n$\r$\n$LOCALAPPDATA\ClipperHelper$\r$\n$\r$\n(Downloaded components, settings, bootstrap.json, and logs)$\r$\nClick No to KEEP your data (default)." \
-      IDYES _clipper_delete_default IDNO _clipper_uninst_done
+      /SD IDNO IDYES _clipper_delete_default IDNO _clipper_uninst_done
   _clipper_delete_default:
     RMDir /r "$LOCALAPPDATA\ClipperHelper"
 

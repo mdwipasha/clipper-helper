@@ -5,6 +5,9 @@ on:
     branches: [main, master, 'feature/**', 'm1*', 'beta*']
   pull_request:
     branches: [main, master, 'feature/**']
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -295,3 +298,74 @@ jobs:
           name: clipper-helper-desktop-binary
           path: apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe
           if-no-files-found: error
+
+  bundled-installer-check:
+    name: Bundled NSIS Installer Smoke (Scheduled / Manual)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.16.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Cache Pinned Components & Models (by SHA-256 inventory)
+        uses: actions/cache@v4
+        with:
+          path: tools/dev-fixtures/real/pinned-cache
+          key: ${{ runner.os }}-pinned-bundled-v1-${{ hashFiles('tools/src/fetch-pinned-components.js') }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm -r build
+
+      - name: Populate bundled seed resources
+        run: node tools/src/fetch-pinned-components.js --bundled-resources
+
+      - name: Verify embedded bundled manifest matches resources tree
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --release --lib bundled_manifest::tests
+
+      - name: Build bundled unsigned NSIS installer (overlay config)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          pnpm --filter @clipper-helper/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Stop()
+          "BUILD_DURATION_SECONDS=$([Math]::Round($sw.Elapsed.TotalSeconds, 1))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+
+      - name: Smoke-test bundled NSIS installer & size budget
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Get-ChildItem -Path 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File | Select-Object -First 1).FullName
+          & .\tools\smoke-bundled-installer.ps1 -SetupExe $exe -MaxInstallerMb 320 -TempDir $env:RUNNER_TEMP
+          @(
+            "## Scheduled Bundled Installer Check",
+            "- Installer size: **$($env:INSTALLER_SIZE_MIB) MiB**",
+            "- Installed footprint: **$($env:INSTALL_FOOTPRINT_MIB) MiB**",
+            "- Build duration: **$($env:BUILD_DURATION_SECONDS) s**"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8

@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/fonts/": "resources/fonts/",
+      "resources/notices/": "resources/notices/",
+      "resources/components/": "resources/components/",
+      "resources/models/": "resources/models/",
+      "resources/licenses/": "licenses/"
+    }
+  }
+}

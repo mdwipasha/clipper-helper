@@ -1,4 +1,4 @@
-name: Build Unsigned Beta Release (NSIS)
+name: Build Unsigned Beta Release (Bundled NSIS)
 
 on:
   workflow_dispatch:
@@ -13,13 +13,23 @@ on:
         required: true
         default: '1'
         type: string
+      include_base_model:
+        description: 'Also bundle ggml-base.bin inside installer (increases installer size)'
+        required: false
+        default: false
+        type: boolean
+      max_installer_mb:
+        description: 'Installer size budget in MiB (fails build if exceeded)'
+        required: false
+        default: '320'
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release-nsis:
-    name: Build & Draft Release (Unsigned NSIS)
+    name: Build & Draft Release (Bundled Unsigned NSIS)
     runs-on: windows-latest
     env:
       CLIPPER_MANIFEST_OWNER: ${{ inputs.manifest_owner }}
@@ -30,7 +40,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.16.0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -48,11 +60,29 @@ jobs:
         with:
           workspaces: 'apps/desktop/src-tauri'
 
+      - name: Cache Pinned Components & Models (by SHA-256 inventory)
+        uses: actions/cache@v4
+        with:
+          path: tools/dev-fixtures/real/pinned-cache
+          key: ${{ runner.os }}-pinned-bundled-v1-${{ hashFiles('tools/src/fetch-pinned-components.js') }}
+
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build workspace packages
         run: pnpm -r build
+
+      - name: Populate & SHA-256 verify bundled seed resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $argsList = @('tools/src/fetch-pinned-components.js', '--bundled-resources', '--owner', $env:CLIPPER_MANIFEST_OWNER)
+          if ('${{ inputs.include_base_model }}' -eq 'true') {
+            $argsList += '--include-base-model'
+            'CLIPPER_BUNDLED_COMPONENTS=yt-dlp,qjs,ffmpeg,whisper-cli,ggml-small-q5_1.bin,ggml-base.bin' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          }
+          & node @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run release profile smoke tests
         working-directory: apps/desktop/src-tauri
@@ -60,9 +90,38 @@ jobs:
           cargo test --release --lib manifest::tests
           cargo test --release --lib updater::tests
           cargo test --release --lib net::tests
+          cargo test --release --lib bundled_manifest::tests
 
-      - name: Build unsigned NSIS installer
-        run: pnpm --filter @clipper-helper/desktop tauri build --bundles nsis
+      - name: Build bundled unsigned NSIS installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          pnpm --filter @clipper-helper/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Stop()
+          $secs = [Math]::Round($sw.Elapsed.TotalSeconds, 1)
+          "BUILD_DURATION_SECONDS=$secs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          Write-Host "Bundled installer build finished in ${secs}s."
+
+      - name: Smoke-test bundled NSIS installer & enforce size budget
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem -Path 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($installers.Count -eq 0) {
+            throw 'No NSIS installer found in apps/desktop/src-tauri/target/release/bundle/nsis'
+          }
+          $maxMb = [int]'${{ inputs.max_installer_mb }}'
+          $smokeArgs = @{
+            SetupExe = $installers[0].FullName
+            MaxInstallerMb = $maxMb
+            TempDir = $env:RUNNER_TEMP
+          }
+          if ('${{ inputs.include_base_model }}' -eq 'true') {
+            $smokeArgs.ExpectBaseModel = $true
+          }
+          & .\tools\smoke-bundled-installer.ps1 @smokeArgs
 
       - name: Scan repo and release build outputs for private key material
         shell: pwsh
@@ -119,6 +178,30 @@ jobs:
         run: |
           & ".\release-artifacts\verify-installer.ps1" -ChecksumFile ".\release-artifacts\SHA256SUMS.txt"
 
+      - name: Write installer metrics to GitHub Step Summary
+        shell: pwsh
+        run: |
+          $lines = @(
+            "## Bundled NSIS Release Summary ($($env:RELEASE_TAG))",
+            "",
+            "| Metric | Value |",
+            "|---|---|",
+            "| Bundled installer size | $($env:INSTALLER_SIZE_MIB) MiB ($($env:INSTALLER_SIZE_BYTES) bytes) |",
+            "| Size budget | ${{ inputs.max_installer_mb }} MiB |",
+            "| Extracted install footprint | $($env:INSTALL_FOOTPRINT_MIB) MiB ($($env:INSTALL_FOOTPRINT_BYTES) bytes) |",
+            "| Build duration | $($env:BUILD_DURATION_SECONDS) s |",
+            "| Includes ``ggml-base.bin`` | ${{ inputs.include_base_model }} |",
+            "| Installer SHA-256 | ``$($env:INSTALLER_SHA256)`` |"
+          )
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
+
+      - name: Upload release artifacts to workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipper-helper-bundled-nsis-${{ env.RELEASE_VERSION }}
+          path: release-artifacts/
+          if-no-files-found: error
+
       - name: Create or update DRAFT GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,20 +209,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
-          $title = "ClipperHelper $tag (Beta 0 - Unsigned)"
+          $title = "ClipperHelper $tag (Bundled Beta - Unsigned)"
           $notesLines = @(
-            "ClipperHelper $tag (Beta 0 pre-release, **unsigned** Windows per-user NSIS installer).",
+            "ClipperHelper $tag (self-contained bundled pre-release, **unsigned** Windows per-user NSIS installer; seluruh komponen inti dan model ``ggml-small-q5_1.bin`` sudah termasuk di dalam installer).",
             "",
             "### Verifikasi Checksum Sebelum Menjalankan Installer",
             "1. Unduh ``.exe``, ``SHA256SUMS.txt``, dan ``verify-installer.ps1`` ke folder yang sama.",
             "2. Klik kanan ``verify-installer.ps1`` -> *Run with PowerShell* (atau jalankan ``.\verify-installer.ps1`` di PowerShell).",
             "3. Pastikan status menampilkan ``[OK] Checksum SHA-256 COCOK``.",
             "",
-            "### Catatan Windows SmartScreen (Unsigned Beta 0)",
+            "### Catatan Windows SmartScreen (Unsigned)",
             "Installer ini belum memiliki EV/authenticode code-signing certificate.",
             "Jika muncul popup *""Windows protected your PC""*, klik **More info** -> **Run anyway**.",
             "",
-            "Lihat ``docs/qa/BETA_GUIDE_ID.md`` untuk panduan lengkap instalasi, pemilihan folder data, dan pelaporan Diagnostik."
+            "Lihat ``docs/qa/BETA_GUIDE_ID.md`` untuk panduan instalasi offline, pemilihan folder data, dan pelaporan Diagnostik."
           )
 
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'

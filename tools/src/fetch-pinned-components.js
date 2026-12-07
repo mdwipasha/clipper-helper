@@ -377,6 +377,78 @@ function writeAndSignManifest(filePath, manifestObj, privKeyHex, kid) {
   fs.writeFileSync(`${filePath}.sig`, JSON.stringify(sig, null, 2));
 }
 
+const FFMPEG_LGPL_RUNTIME_KEEP = new Set([
+  'ffmpeg.exe',
+  'ffprobe.exe',
+  'avcodec-63.dll',
+  'avdevice-63.dll',
+  'avfilter-12.dll',
+  'avformat-63.dll',
+  'avutil-61.dll',
+  'swresample-7.dll',
+  'swscale-10.dll',
+]);
+
+function selectFfmpegLgplRuntimeFile(entryName) {
+  const idx = entryName.lastIndexOf('/bin/');
+  if (idx === -1) return null;
+  const base = entryName.slice(idx + 5);
+  return FFMPEG_LGPL_RUNTIME_KEEP.has(base) ? base : null;
+}
+
+function selectWhisperRuntimeFile(entryName) {
+  if (!entryName.startsWith('Release/')) return null;
+  const base = entryName.slice('Release/'.length);
+  if (base.includes('/')) return null;
+  if (
+    base === 'whisper-cli.exe' ||
+    base === 'whisper.dll' ||
+    base === 'ggml.dll' ||
+    base === 'ggml-base.dll' ||
+    (base.startsWith('ggml-cpu-') && base.endsWith('.dll'))
+  ) {
+    return base;
+  }
+  return null;
+}
+
+function extractZipFilteredToDir(sourceZipPath, destDir, selectorFn) {
+  fs.mkdirSync(destDir, { recursive: true });
+  const zipBuf = fs.readFileSync(sourceZipPath);
+  const rawEntries = readZipEntries(zipBuf);
+  const extracted = [];
+  for (const entry of rawEntries) {
+    const targetName = selectorFn(entry.name);
+    if (!targetName) continue;
+    const outPath = path.join(destDir, targetName);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, entry.data);
+    extracted.push({
+      path: targetName,
+      size_bytes: entry.data.length,
+      sha256: computeSha256(entry.data),
+    });
+  }
+  if (extracted.length === 0) {
+    throw new Error(`No entries matched filter in ${sourceZipPath}`);
+  }
+  return extracted;
+}
+
+function directoryByteSize(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      total += directoryByteSize(full);
+    } else if (entry.isFile()) {
+      total += fs.statSync(full).size;
+    }
+  }
+  return total;
+}
+
 export async function runFetchPinnedComponents({
   outDir = DEFAULT_OUT_DIR,
   baseUrl = 'http://127.0.0.1:8080/real',
@@ -404,27 +476,11 @@ export async function runFetchPinnedComponents({
   const whisperRaw = await ensureVerifiedFile(PINNED_COMPONENTS.whisperCliZip, cacheDir);
 
   // Package FFmpeg LGPL Shared (ffmpeg.exe, ffprobe.exe + 7 DLLs; exclude ffplay/doc/lib)
-  const ffmpegKeep = new Set([
-    'ffmpeg.exe',
-    'ffprobe.exe',
-    'avcodec-63.dll',
-    'avdevice-63.dll',
-    'avfilter-12.dll',
-    'avformat-63.dll',
-    'avutil-61.dll',
-    'swresample-7.dll',
-    'swscale-10.dll',
-  ]);
   const ffmpegVer = PINNED_COMPONENTS.ffmpegLgplZip.version;
   const ffmpegPkg = repackageZipFiltered(
     ffmpegLgplRaw,
     path.join(outDir, 'components', 'ffmpeg', ffmpegVer, 'ffmpeg.zip'),
-    (entryName) => {
-      const idx = entryName.lastIndexOf('/bin/');
-      if (idx === -1) return null;
-      const base = entryName.slice(idx + 5);
-      return ffmpegKeep.has(base) ? base : null;
-    }
+    selectFfmpegLgplRuntimeFile
   );
 
   // Package whisper-cli (whisper-cli.exe, whisper.dll, ggml*.dll)
@@ -432,21 +488,7 @@ export async function runFetchPinnedComponents({
   const whisperPkg = repackageZipFiltered(
     whisperRaw,
     path.join(outDir, 'components', 'whisper-cli', whisperVer, 'whisper-cli.zip'),
-    (entryName) => {
-      if (!entryName.startsWith('Release/')) return null;
-      const base = entryName.slice('Release/'.length);
-      if (base.includes('/')) return null;
-      if (
-        base === 'whisper-cli.exe' ||
-        base === 'whisper.dll' ||
-        base === 'ggml.dll' ||
-        base === 'ggml-base.dll' ||
-        (base.startsWith('ggml-cpu-') && base.endsWith('.dll'))
-      ) {
-        return base;
-      }
-      return null;
-    }
+    selectWhisperRuntimeFile
   );
 
   // Copy single-file binaries yt-dlp.exe & qjs.exe
@@ -611,12 +653,7 @@ export async function runFetchPinnedComponents({
   const ffmpegPkg2 = repackageZipFiltered(
     ffmpegLgplRaw,
     path.join(outDir, 'components', 'ffmpeg', ffmpegVer2, 'ffmpeg.zip'),
-    (entryName) => {
-      const idx = entryName.lastIndexOf('/bin/');
-      if (idx === -1) return null;
-      const base = entryName.slice(idx + 5);
-      return ffmpegKeep.has(base) ? base : null;
-    }
+    selectFfmpegLgplRuntimeFile
   );
 
   const manifestV2 = buildManifest({
@@ -653,16 +690,154 @@ export async function runFetchPinnedComponents({
   console.log(`  3. ${path.join(outDir, 'manifest-v2.json')} (seq=3)`);
 }
 
+/**
+ * Populates git-ignored `apps/desktop/src-tauri/resources/{components,models,licenses}` with
+ * verified pinned seed binaries, default `small-q5_1` model (plus optional `base`), and LGPL/OFL licenses
+ * for the M1.9 self-contained bundled installer.
+ */
+export async function populateBundledResources({
+  resourcesDir = path.join(REPO_ROOT, 'apps', 'desktop', 'src-tauri', 'resources'),
+  cacheDir = path.join(DEFAULT_OUT_DIR, 'pinned-cache'),
+  includeBaseModel = false,
+  owner = process.env.CLIPPER_MANIFEST_OWNER || 'mdwipasha',
+} = {}) {
+  fs.mkdirSync(cacheDir, { recursive: true });
+  for (const sub of ['components', 'models', 'licenses']) {
+    const target = path.join(resourcesDir, sub);
+    if (fs.existsSync(target)) {
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+    fs.mkdirSync(target, { recursive: true });
+  }
+
+  console.log('=== Verifying & populating M1.9 bundled installer seed resources ===');
+  const ffmpegLgplRaw = await ensureVerifiedFile(PINNED_COMPONENTS.ffmpegLgplZip, cacheDir);
+  const ytDlpRaw = await ensureVerifiedFile(PINNED_COMPONENTS.ytDlp, cacheDir);
+  const qjsRaw = await ensureVerifiedFile(PINNED_COMPONENTS.qjs, cacheDir);
+  const whisperRaw = await ensureVerifiedFile(PINNED_COMPONENTS.whisperCliZip, cacheDir);
+  const smallModelRaw = await ensureVerifiedFile(PINNED_COMPONENTS.whisperModelSmallQ5_1, cacheDir);
+
+  // 1. Components tree: resources/components/<component>/<version>/...
+  const ffmpegDir = path.join(
+    resourcesDir,
+    'components',
+    'ffmpeg',
+    PINNED_COMPONENTS.ffmpegLgplZip.version
+  );
+  extractZipFilteredToDir(ffmpegLgplRaw, ffmpegDir, selectFfmpegLgplRuntimeFile);
+
+  const whisperDir = path.join(
+    resourcesDir,
+    'components',
+    'whisper-cli',
+    PINNED_COMPONENTS.whisperCliZip.version
+  );
+  extractZipFilteredToDir(whisperRaw, whisperDir, selectWhisperRuntimeFile);
+
+  const ytDlpDir = path.join(resourcesDir, 'components', 'yt-dlp', PINNED_COMPONENTS.ytDlp.version);
+  fs.mkdirSync(ytDlpDir, { recursive: true });
+  fs.copyFileSync(ytDlpRaw, path.join(ytDlpDir, 'yt-dlp.exe'));
+
+  const qjsDir = path.join(resourcesDir, 'components', 'qjs', PINNED_COMPONENTS.qjs.version);
+  fs.mkdirSync(qjsDir, { recursive: true });
+  fs.copyFileSync(qjsRaw, path.join(qjsDir, 'qjs.exe'));
+
+  // 2. Models tree: resources/models/<file> (small-q5_1 by default; base only on --include-base-model; no silero)
+  fs.copyFileSync(
+    smallModelRaw,
+    path.join(resourcesDir, 'models', PINNED_COMPONENTS.whisperModelSmallQ5_1.component)
+  );
+  if (includeBaseModel) {
+    const baseModelRaw = await ensureVerifiedFile(PINNED_COMPONENTS.whisperModelBase, cacheDir);
+    fs.copyFileSync(
+      baseModelRaw,
+      path.join(resourcesDir, 'models', PINNED_COMPONENTS.whisperModelBase.component)
+    );
+  }
+
+  // 3. Licenses tree: resources/licenses/ (copied to <install_dir>/licenses/ by bundled overlay)
+  const licensesDir = path.join(resourcesDir, 'licenses');
+  const ffmpegLicDir = path.join(licensesDir, 'ffmpeg');
+  const fontsLicDir = path.join(licensesDir, 'fonts');
+  fs.mkdirSync(ffmpegLicDir, { recursive: true });
+  fs.mkdirSync(fontsLicDir, { recursive: true });
+
+  const noticesSrc = path.join(REPO_ROOT, 'THIRD_PARTY_NOTICES.md');
+  if (fs.existsSync(noticesSrc)) {
+    fs.copyFileSync(noticesSrc, path.join(licensesDir, 'THIRD_PARTY_NOTICES.md'));
+  }
+
+  const ffmpegBuildDoc = path.join(REPO_ROOT, 'docs', 'compliance', 'FFMPEG.md');
+  if (fs.existsSync(ffmpegBuildDoc)) {
+    fs.copyFileSync(ffmpegBuildDoc, path.join(ffmpegLicDir, 'BUILDCONF.txt'));
+  }
+
+  const ffmpegZipEntries = readZipEntries(fs.readFileSync(ffmpegLgplRaw));
+  const lgplEntry = ffmpegZipEntries.find((e) => e.name.endsWith('/LICENSE.txt'));
+  if (!lgplEntry) {
+    throw new Error('LICENSE.txt (LGPLv3) not found inside pinned BtbN FFmpeg archive');
+  }
+  fs.writeFileSync(path.join(ffmpegLicDir, 'COPYING.LGPLv3'), lgplEntry.data);
+  fs.writeFileSync(path.join(ffmpegLicDir, 'LICENSE.txt'), lgplEntry.data);
+
+  fs.writeFileSync(
+    path.join(ffmpegLicDir, 'SOURCE_OFFER.txt'),
+    [
+      'ClipperHelper FFmpeg LGPLv3 Written Offer & Source Reference',
+      `Version: ${PINNED_COMPONENTS.ffmpegLgplZip.version}`,
+      'Upstream Source Tarball: https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz',
+      `Mirrored Releases Repo: https://github.com/${owner}/clipper-helper-releases/releases/tag/ffmpeg-n9.0.2-20261119`,
+      'Replace Binary Rights (LGPLv3 section 6): Set CLIPPER_FFMPEG_PATH to any compatible LGPL/custom ffmpeg.exe directory; custom override takes highest precedence.',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+
+  const trackedFontsDir = path.join(resourcesDir, 'fonts');
+  if (fs.existsSync(trackedFontsDir)) {
+    for (const file of fs.readdirSync(trackedFontsDir)) {
+      if (file.endsWith('-OFL.txt')) {
+        fs.copyFileSync(path.join(trackedFontsDir, file), path.join(fontsLicDir, file));
+      }
+    }
+  }
+
+  const report = {
+    includeBaseModel,
+    componentsBytes: directoryByteSize(path.join(resourcesDir, 'components')),
+    modelsBytes: directoryByteSize(path.join(resourcesDir, 'models')),
+    licensesBytes: directoryByteSize(licensesDir),
+  };
+  report.totalSeedBytes = report.componentsBytes + report.modelsBytes + report.licensesBytes;
+  console.log('\nBundled resources populated cleanly:');
+  console.log(`  components : ${(report.componentsBytes / (1024 * 1024)).toFixed(2)} MiB`);
+  console.log(`  models     : ${(report.modelsBytes / (1024 * 1024)).toFixed(2)} MiB`);
+  console.log(`  licenses   : ${(report.licensesBytes / 1024).toFixed(1)} KiB`);
+  console.log(`  total seed : ${(report.totalSeedBytes / (1024 * 1024)).toFixed(2)} MiB`);
+  return report;
+}
+
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) ===
     path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'))
 ) {
   const args = process.argv.slice(2);
-  const skipModels = args.includes('--skip-models');
-  const skipGpl = args.includes('--skip-gpl');
-  runFetchPinnedComponents({ skipModels, skipGpl }).catch((err) => {
-    console.error('[fetch-pinned-components] ERROR:', err);
-    process.exit(1);
-  });
+  const bundledResources = args.includes('--bundled-resources');
+  if (bundledResources) {
+    const includeBaseModel = args.includes('--include-base-model');
+    const ownerIdx = args.indexOf('--owner');
+    const owner = ownerIdx !== -1 && args[ownerIdx + 1] ? args[ownerIdx + 1] : undefined;
+    populateBundledResources({ includeBaseModel, owner }).catch((err) => {
+      console.error('[fetch-pinned-components --bundled-resources] ERROR:', err);
+      process.exit(1);
+    });
+  } else {
+    const skipModels = args.includes('--skip-models');
+    const skipGpl = args.includes('--skip-gpl');
+    runFetchPinnedComponents({ skipModels, skipGpl }).catch((err) => {
+      console.error('[fetch-pinned-components] ERROR:', err);
+      process.exit(1);
+    });
+  }
 }
