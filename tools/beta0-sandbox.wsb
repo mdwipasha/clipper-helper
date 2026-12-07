@@ -1,10 +1,13 @@
 <Configuration>
-  <!-- ClipperHelper Beta 0 — Isolated Windows Sandbox Test Plan -->
-  <!-- Double-click this file on Windows 10/11 Pro/Enterprise (with Windows Sandbox enabled)
-       after copying the installer .exe, SHA256SUMS.txt, and verify-installer.ps1 into
-       F:\coding\clipper-helper\release-artifacts (or update HostFolder to your staged folder). -->
+  <!-- ClipperHelper M1.9 / Beta 0 — Step 1: Offline First-Launch Windows Sandbox -->
+  <!-- Default Networking=Disable proves clean offline first run:
+       first-run notice modal appears, all bundled core components & small-q5_1
+       verify locally ("Siap" / Bawaan) with zero network access, and the
+       bundled pipeline works end to end.
+       For Step 2 (live YouTube download test), launch tools/beta0-sandbox-online.wsb
+       (or flip Networking below to Enable). -->
   <VGpu>Disable</VGpu>
-  <Networking>Enable</Networking>
+  <Networking>Disable</Networking>
   <ClipboardRedirection>Enable</ClipboardRedirection>
   <MemoryInMB>8192</MemoryInMB>
   <MappedFolders>

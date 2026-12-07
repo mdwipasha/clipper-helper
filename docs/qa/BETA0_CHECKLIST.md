@@ -30,35 +30,34 @@ Checklist verifikasi **Beta 0 (`0.1.0-beta.1`)** sebelum installer dibagikan ke 
 | Area | Kondisi di Windows Sandbox | Ekspektasi di Pengujian |
 | --- | --- | --- |
 | GPU hardware encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`) | Sandbox bawaan berjalan dengan `<VGpu>Disable</VGpu>` (adapter display software) sehingga encoder hardware tidak tersedia | **Fallback ke `h264_mf` (Media Foundation CPU/software) diharapkan terjadi otomatis** pada export pertama dengan banner notice fallback; render + `ffprobe` verify tetap sukses |
-| Kapasitas disk Sandbox | Disk dinamis Sandbox relatif terbatas (umumnya ~40 GB total, tergantung ruang host C:) | Cek cukup untuk komponen (`ffmpeg`, `yt-dlp`, `qjs`, `whisper-cli` + model `base` ≈ 500 MB) + cache klip pendek (15–30 dtk). Hindari memilih video > 1 GB atau banyak proyek sekaligus di Sandbox |
+| Kapasitas disk Sandbox | Disk dinamis Sandbox relatif terbatas (umumnya ~40 GB total, tergantung ruang host C:) | Bundled installer `249.64 MiB` (terpasang `390.85 MiB` di `Programs\ClipperHelper`, tanpa duplikasi ke `%LOCALAPPDATA%`); sisakan cukup ruang untuk klip uji pendek (15–30 dtk) |
 | State setelah jendela Sandbox ditutup | Seluruh instalasi & `%LOCALAPPDATA%` terhapus saat Sandbox ditutup | Uji siklus uninstall **di dalam sesi Sandbox yang sama** sebelum menutup jendela |
 | Kecepatan Whisper | Tidak ada akselerasi GPU / iGPU; CPU VM virtualized | Gunakan model `base` dan rentang uji singkat (15–20 dtk) agar transkripsi selesai cepat |
 
 ### Langkah Uji di Windows Sandbox
 
-1. [ ] Buka `tools/beta0-sandbox.wsb`; folder `ClipperHelper-Beta0` terbuka di Desktop Sandbox (hanya-baca).
+1. [ ] **Fase 1 (Offline First-Launch):** Buka `tools/beta0-sandbox.wsb` (`<Networking>Disable</Networking>`); folder `ClipperHelper-Beta0` terbuka di Desktop Sandbox (hanya-baca).
 2. [ ] Salin ketiga file ke Desktop/Downloads di dalam Sandbox (atau jalankan langsung verifikasi di folder mapped):
    - Jalankan `powershell -ExecutionPolicy Bypass -File .\verify-installer.ps1` → pastikan `[OK] Checksum SHA-256 COCOK`.
-3. [ ] Jalankan `ClipperHelper_0.1.0-beta.1_x64-setup.exe`:
+3. [ ] Jalankan `ClipperHelper_0.1.0-beta.1_x64-setup.exe` (offline):
    - Catat jika muncul SmartScreen (*More info → Run anyway*).
    - Pastikan **tidak muncul prompt UAC Administrator** (`currentUser` NSIS).
-   - Pastikan pintasan **Start Menu → ClipperHelper** dibuat dan WebView2 berjalan lancar (atau bootstrapper terpicu bila image Sandbox belum memiliki WebView2).
-4. [ ] Peluncuran pertama:
+   - Pastikan pintasan **Start Menu → ClipperHelper** dibuat, `<install_dir>\resources\` + `<install_dir>\licenses\` terpasang (`~391 MiB` total), dan WebView2 berjalan lancar.
+4. [ ] Peluncuran pertama **tanpa jaringan** (`Networking=Disable`):
    - Modal **Pemberitahuan Awal** muncul memblokir halaman utama dengan 3 poin (hak konten, unduhan lokal di PC, privasi Diagnostik).
    - Klik **Saya mengerti** → modal tertutup; tutup lalu buka ulang aplikasi di Sandbox → modal **tidak muncul lagi**; cek tombol **Baca Pemberitahuan Awal** di **Pengaturan** dapat membukanya kembali.
-5. [ ] Home readiness gate & **Komponen**:
-   - Sebelum komponen terpasang, **Beranda** menampilkan **Pasang komponen dulu** dengan tombol ke **Komponen**, input link & tombol **Cek link** nonaktif.
-   - Buka **Komponen → Pasang semua** memakai manifest publik (`clipper-helper-releases`) atau server statis lokal (jika uji pre-publish).
-   - Verifikasi semua komponen wajib lolos verifikasi hash & status **Siap dipakai**.
+5. [ ] Kesiapan komponen bawaan & **Pembaruan komponen** (tanpa unduhan awal):
+   - **Beranda** langsung menampilkan komponen **Siap** (tanpa pesan error startup atau banner *"Pasang komponen dulu"*).
+   - Tab **Pembaruan komponen** menampilkan `yt-dlp`, `qjs`, `ffmpeg`, `whisper-cli`, dan `ggml-small-q5_1.bin` berstatus **Siap** / **Hash terverifikasi** dengan lencana **Bawaan**, tanpa popup error jaringan.
+   - *(Opsional uji kerusakan berkas)* Hapus `qjs.exe` di `<install_dir>\resources\components\qjs\...`, restart → **Beranda** memunculkan gate **Pasang komponen dulu** dengan aksi **Perbaiki** (ulangi uji pulih offline ketika versi unduhan rusak dan seed utuh).
 6. [ ] Halaman **Tentang**:
-   - Buka tab **Tentang**, verifikasi versi `0.1.0-beta.1`, Build ID non-kosong, Lokasi Data, versi semua komponen, tautan Panduan Beta, informasi sumber/penggantian FFmpeg LGPLv3, teks `THIRD_PARTY_NOTICES`, dan tombol **Salin info versi**.
-7. [ ] Alur klip ujung ke ujung:
-   - Cek semua teks UI beranda, rentang, editor (`Bingkai & Crop`, `Caption`, preset `Bersih` / `Tebal` / `Kotak`, posisi caption default ~62–70%, indikator `Kualitas: baik/sedang/buram`), **Pratinjau akurat**, dan **Export**.
-   - Catat fallback encoder ke `h264_mf` (diharapkan di Sandbox) dan putar hasil MP4 lewat **Putar** / **Buka folder**.
+   - Buka tab **Tentang**, verifikasi versi `0.1.0-beta.1`, Build ID non-kosong, Lokasi Data, versi semua komponen (`bundled`), tautan Panduan Beta, informasi sumber/penggantian FFmpeg LGPLv3 (`licenses/ffmpeg/` & `CLIPPER_FFMPEG_PATH`), teks `THIRD_PARTY_NOTICES`, dan tombol **Salin info versi**.
+7. [ ] **Fase 2 (Online YouTube + Export End-to-End):** Tutup Sandbox lalu buka `tools/beta0-sandbox-online.wsb` (`<Networking>Enable</Networking>`), pasang cepat ke Sandbox baru, lalu jalankan alur klip dari link YouTube → rentang → generate → editor (`Bingkai & Crop`, `Caption`, preset `Bersih` / `Tebal` / `Kotak`, posisi caption default ~62–70%, indikator `Kualitas: baik/sedang/buram`) → **Pratinjau akurat** → **Export**.
+   - Catat fallback encoder ke `h264_mf` (diharapkan di Sandbox), pastikan dimensi hasil explicit `1080×1920`, dan putar hasil MP4 lewat **Putar** / **Buka folder**.
 8. [ ] Laporan **Diagnostik**:
-   - Buka tab **Diagnostik → Salin laporan**, tempel ke Notepad di Sandbox dan pastikan tidak ada username Windows (`WDAGUtilityAccount`), URL penuh, atau token; pastikan bagian `### Caption` / `Summary` terisi.
+   - Buka tab **Diagnostik → Salin laporan**, tempel ke Notepad di Sandbox dan pastikan tidak ada username Windows (`WDAGUtilityAccount`), URL penuh, atau token; pastikan bagian `### Caption` / `Summary` serta dimensi export `dim=1080x1920` tercatat.
 9. [ ] Uji Uninstaller (`Add/Remove Programs → ClipperHelper → Uninstall`):
-   - **Kasus A (Default Keep):** pilih **No** saat ditanya hapus data → pastikan folder aplikasi di `%LOCALAPPDATA%\Programs\ClipperHelper` terhapus, sedangkan `%LOCALAPPDATA%\ClipperHelper` **tetap utuh**.
+   - **Kasus A (Default Keep):** pilih **No** saat ditanya hapus data → pastikan folder aplikasi di `%LOCALAPPDATA%\Programs\ClipperHelper` (termasuk `resources/` bawaan dan `licenses/`) terhapus bersih, sedangkan `%LOCALAPPDATA%\ClipperHelper` **tetap utuh**.
    - **Kasus B (Custom DataRoot via `bootstrap.json`):** jika `bootstrap.json` menunjuk folder kustom (mis. `C:\ClipperSandboxData`), jalankan uninstall → pastikan uninstaller menampilkan **dialog peringatan dengan path exact `C:\ClipperSandboxData`** dan default **No (Pertahankan data)**.
 
 ---

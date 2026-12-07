@@ -9,7 +9,7 @@ Panduan ini berisi langkah verifikasi file, instalasi aman tanpa hak admin, peng
 
 Unduh 3 file berikut dari tautan rilis yang diberikan ke **satu folder yang sama** (misalnya `Downloads\ClipperHelper-Beta0`):
 
-- **`ClipperHelper_0.1.0-beta.1_x64-setup.exe`** — `<LINK_RILIS_DRAFT_ATAU_BETA_DISINI>`
+- **`ClipperHelper_0.1.0-beta.1_x64-setup.exe`** (~250 MiB, sudah memuat komponen inti & model suara; ~391 MiB setelah terpasang) — `<LINK_RILIS_DRAFT_ATAU_BETA_DISINI>`
 - **`SHA256SUMS.txt`** — daftar hash SHA-256 resmi
 - **`verify-installer.ps1`** — skrip PowerShell pemeriksa keaslian file
 
@@ -59,15 +59,16 @@ Saat pertama kali dibuka, ClipperHelper menampilkan **Pemberitahuan Awal**:
 
 ---
 
-## 5. Pasang Komponen & Pilih Folder Data (Jika Disk `C:` Sempit)
+## 5. Kesiapan Komponen Bawaan & Pilih Folder Data (Jika Disk `C:` Sempit)
 
-Sebelum link YouTube dapat diperiksa atau diunduh, Beranda akan menampilkan status **Pasang komponen dulu**:
+Seluruh komponen inti (`yt-dlp`, `qjs`, `FFmpeg`, `whisper-cli`, dan model suara `small-q5_1`) **sudah terpaket di dalam installer**, jadi kamu **tidak perlu mengunduh komponen apa pun saat pertama kali membuka aplikasi** — status di Beranda langsung **Siap**.
 
 1. **Opsional — jika drive `C:` tersisa < 5 GB:**
-   - Buka tab **Komponen** (atau **Pengaturan**) → klik **Pilih lokasi data lain** → pilih folder baru di drive lokal lain yang lebih lega (misalnya `D:\ClipperHelperData`). Jangan pilih folder OneDrive atau network share (`\\...`).
+   - Buka tab **Komponen** (atau **Pengaturan**) → klik **Pilih lokasi data lain** → pilih folder baru di drive lokal lain yang lebih lega (misalnya `D:\ClipperHelperData`) untuk menyimpan unduhan video YouTube, proyek, dan hasil cache. Jangan pilih folder OneDrive atau network share (`\\...`).
    - Lokasi baru disimpan di `%LOCALAPPDATA%\ClipperHelper\bootstrap.json` dan aktif setelah **aplikasi ditutup lalu dibuka ulang**.
-2. Di tab **Komponen**, klik **Pasang semua**.
-3. Tunggu unduhan & verifikasi SHA-256 otomatis untuk `yt-dlp`, `qjs`, `FFmpeg`, `whisper-cli`, dan model suara (`base` / `small-q5_1`, serta `silero`).
+2. **Opsional — Pembaruan komponen & Perbaikan offline:**
+   - Tab **Komponen** (*Pembaruan komponen*) bersifat opsional untuk memeriksa versi terbaru (`Periksa pembaruan`) atau klik **Perbaiki** bila ada berkas yang terblokir antivirus (pemulihan berjalan offline dari paket bawaan).
+   - Jika komputer memiliki RAM `< 6,5 GB`, kamu bisa mengunduh model `base` lebih ringan di tab **Pengaturan** / **Komponen**.
 
 > **Catatan Windows N / KN:** Jika muncul pesan encoder `h264_mf` tidak tersedia, pasang *Media Feature Pack* lewat *Windows Settings → Apps → Optional features*.
 
