@@ -41,6 +41,9 @@ export const PINNED_COMPONENTS = {
     component: 'ffmpeg',
     version: 'n9.0.2-58-g8c7ef49002-20261119',
     url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-19-12-39/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip',
+    mirrors: [
+      `https://github.com/${process.env.CLIPPER_MANIFEST_OWNER || 'mdwipasha'}/clipper-helper-releases/releases/download/ffmpeg-n9.0.2-20261119/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip`,
+    ],
     cacheName: 'ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip',
     sha256: '1fdb837def412ad7cc019874b6310156f40179bd30df58d041a82413f800a331',
     localSpikePath: 'spikes/s5-ffmpeg/bin/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip',
@@ -316,27 +319,38 @@ async function ensureVerifiedFile(item, cacheDir) {
     }
   }
 
-  // 3. Download from pinned upstream URL with atomic .tmp -> rename & hash verify
-  console.log(`  [download] ${item.url}`);
-  const resp = await fetch(item.url, {
-    headers: { 'User-Agent': 'ClipperHelper-FetchPinned/1.0' },
-  });
-  if (!resp.ok || !resp.body) {
-    throw new Error(`HTTP ${resp.status} downloading ${item.url}`);
-  }
-  const tmpPath = `${cachePath}.tmp`;
-  await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmpPath));
+  // 3. Download from pinned upstream URL (falling back to configured mirrors) with atomic .tmp -> rename & hash verify
+  const urls = [item.url, ...(Array.isArray(item.mirrors) ? item.mirrors : [])].filter(Boolean);
+  let lastErr = null;
+  for (const url of urls) {
+    console.log(`  [download] ${url}`);
+    try {
+      const resp = await fetch(url, {
+        headers: { 'User-Agent': 'ClipperHelper-FetchPinned/1.0' },
+      });
+      if (!resp.ok || !resp.body) {
+        lastErr = new Error(`HTTP ${resp.status} downloading ${url}`);
+        continue;
+      }
+      const tmpPath = `${cachePath}.tmp`;
+      await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmpPath));
 
-  const actualSha = sha256FileStreamSync(tmpPath);
-  if (actualSha !== item.sha256) {
-    fs.unlinkSync(tmpPath);
-    throw new Error(
-      `SHA-256 mismatch for ${item.cacheName}: expected ${item.sha256}, got ${actualSha}`
-    );
+      const actualSha = sha256FileStreamSync(tmpPath);
+      if (actualSha !== item.sha256) {
+        fs.unlinkSync(tmpPath);
+        lastErr = new Error(
+          `SHA-256 mismatch for ${item.cacheName} from ${url}: expected ${item.sha256}, got ${actualSha}`
+        );
+        continue;
+      }
+      fs.renameSync(tmpPath, cachePath);
+      console.log(`  [verified] ${item.cacheName} SHA-256 OK`);
+      return cachePath;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
   }
-  fs.renameSync(tmpPath, cachePath);
-  console.log(`  [verified] ${item.cacheName} SHA-256 OK`);
-  return cachePath;
+  throw lastErr ?? new Error(`Failed to fetch verified artifact for ${item.cacheName}`);
 }
 
 function repackageZipFiltered(sourceZipPath, destZipPath, selectorFn) {

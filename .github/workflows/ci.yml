@@ -239,6 +239,8 @@ jobs:
         with:
           path: tools/dev-fixtures/real
           key: ${{ runner.os }}-pinned-components-${{ hashFiles('tools/src/fetch-pinned-components.js') }}
+          restore-keys: |
+            ${{ runner.os }}-pinned-components-
 
       - name: Fetch & Verify Pinned Real Components
         run: node tools/src/fetch-pinned-components.js --skip-models
@@ -331,8 +333,10 @@ jobs:
       - name: Cache Pinned Components & Models (by SHA-256 inventory)
         uses: actions/cache@v4
         with:
-          path: tools/dev-fixtures/real/pinned-cache
-          key: ${{ runner.os }}-pinned-bundled-v1-${{ hashFiles('tools/src/fetch-pinned-components.js') }}
+          path: tools/dev-fixtures/real
+          key: ${{ runner.os }}-pinned-components-bundled-${{ hashFiles('tools/src/fetch-pinned-components.js') }}
+          restore-keys: |
+            ${{ runner.os }}-pinned-components-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
