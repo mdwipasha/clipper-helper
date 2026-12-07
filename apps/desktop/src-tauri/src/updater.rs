@@ -740,4 +740,95 @@ mod tests {
         );
         assert!(outcome.install_path.join("install.json").is_file());
     }
+
+    #[tokio::test]
+    async fn test_release_profile_offline_first_launch_bundled_components_ready() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let ws_root = crate::security::ensure_workspace_with_root(tmp.path()).unwrap();
+        let store = crate::store::LocalStore::open(&ws_root.join("clipper.db")).unwrap();
+        let in_use = InUseRegistry::new();
+
+        // Populate bundled seed directory inside simulated install root (with zero network access)
+        let res_dir = tmp.path().join("install_dir");
+        for (comp, ver, bins) in [
+            ("yt-dlp", "2026.03.17", vec!["yt-dlp.exe"]),
+            ("qjs", "v0.18.0", vec!["qjs.exe"]),
+            ("ffmpeg", "n9.0.2", vec!["ffmpeg.exe", "ffprobe.exe"]),
+            ("whisper-cli", "1.8.4", vec!["whisper-cli.exe"]),
+        ] {
+            let dir = res_dir
+                .join("resources")
+                .join("components")
+                .join(comp)
+                .join(ver);
+            std::fs::create_dir_all(&dir).unwrap();
+            for bin in bins {
+                std::fs::write(dir.join(bin), format!("seed-{}-{}", comp, bin)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(res_dir.join("resources").join("models")).unwrap();
+        std::fs::write(
+            res_dir.join("resources/models/ggml-small-q5_1.bin"),
+            b"seed-model-small-q5_1",
+        )
+        .unwrap();
+
+        let required_bundled = vec![
+            "yt-dlp".to_string(),
+            "qjs".to_string(),
+            "ffmpeg".to_string(),
+            "whisper-cli".to_string(),
+            "ggml-small-q5_1.bin".to_string(),
+        ];
+        let bmanifest = crate::bundled_manifest::scan_bundled_resources_tree(
+            &res_dir.join("resources"),
+            "beta-release-offline",
+            &required_bundled,
+        )
+        .unwrap();
+
+        let cap_ok = |comp: String, _dir: PathBuf, ver: String| async move {
+            Ok(CapabilityReport {
+                component: comp,
+                version: ver,
+                mode: "strict".to_string(),
+                status: CapabilityStatus::Pass,
+                checked_at: 1,
+                reported_version: Some("ok".into()),
+                reasons: vec![],
+                warnings: vec![],
+                ffmpeg: None,
+            })
+        };
+
+        let outcomes = crate::installer::ensure_bundled_components_verified_with_options(
+            &ws_root,
+            &store,
+            &res_dir,
+            &bmanifest,
+            Some(cap_ok),
+        )
+        .await;
+        assert_eq!(outcomes.len(), 5);
+        assert!(outcomes.iter().all(|o| o.intact));
+
+        let resolver = crate::resolver::ComponentResolver::with_bundled(
+            ws_root,
+            store.clone(),
+            in_use,
+            Some(res_dir),
+            Some(bmanifest),
+        );
+        let diag = resolver.diagnostics_snapshot().unwrap();
+        for name in &required_bundled {
+            let item = diag
+                .components
+                .iter()
+                .find(|c| &c.component == name)
+                .expect("bundled component present");
+            assert_eq!(item.active_source, "bundled");
+            assert!(item.current_version.is_some());
+        }
+        assert!(!crate::bundled_manifest::auto_component_update_check_enabled(&store));
+    }
 }

@@ -55,13 +55,16 @@ function buildOverview(overrides?: Partial<ComponentsOverview>): ComponentsOverv
           kind: 'bin',
           current_version: '9.0.2',
           previous_version: null,
-          active_source: 'managed',
+          bundled_version: '9.0.2',
+          can_rollback_to_bundled: false,
+          active_source: 'downloaded',
           active_path: 'bin/ffmpeg/9.0.2/ffmpeg.exe',
           missing_advice: null,
           versions: [
             {
               version: '9.0.2',
               kind: 'bin',
+              source: 'downloaded',
               status: 'installed',
               is_current: true,
               is_previous: false,
@@ -104,7 +107,9 @@ function buildOverview(overrides?: Partial<ComponentsOverview>): ComponentsOverv
           kind: 'model',
           current_version: 'small-q5_1-sha1234',
           previous_version: null,
-          active_source: 'managed',
+          bundled_version: 'small-q5_1-sha1234',
+          can_rollback_to_bundled: false,
+          active_source: 'bundled',
           active_path: 'models/ggml-small-q5_1.bin',
           missing_advice: null,
           versions: [],
@@ -142,6 +147,7 @@ function buildOverview(overrides?: Partial<ComponentsOverview>): ComponentsOverv
       consecutive_slow_runs: 0,
       options: [],
     },
+    auto_update_check_enabled: false,
     ...overrides,
   };
 }

@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
+use crate::bundled_manifest::{
+    self, BundledComponentEntry, BundledComponentsManifest, BundledVerifyCacheRecord,
+};
 use crate::capabilities::{
     verify_ffmpeg_capabilities, CapabilityError, CapabilityReport, CapabilityReportView,
     CapabilityStatus, VerifyMode,
@@ -34,6 +37,7 @@ pub const SETTING_CUSTOM_FFMPEG_REPORT: &str = "custom_ffmpeg_report_json";
 #[serde(rename_all = "snake_case")]
 pub enum ResolutionSource {
     ManagedInstalled,
+    BundledSeed,
     CustomFfmpeg,
     FallbackFromMissingCustom,
 }
@@ -76,6 +80,7 @@ pub struct ComponentVersionView {
     pub version: String,
     pub kind: String,
     pub status: String,
+    pub source: String,
     pub is_current: bool,
     pub is_previous: bool,
     pub manifest_sequence: f64,
@@ -90,7 +95,9 @@ pub struct ComponentStateSummary {
     pub kind: String,
     pub current_version: Option<String>,
     pub previous_version: Option<String>,
-    pub active_source: String, // "managed" | "custom" | "fallback" | "missing"
+    pub bundled_version: Option<String>,
+    pub can_rollback_to_bundled: bool,
+    pub active_source: String, // "bundled" | "downloaded" | "custom" | "fallback" | "missing"
     pub active_path: Option<String>,
     pub versions: Vec<ComponentVersionView>,
     pub missing_advice: Option<ComponentMissingAdvice>,
@@ -295,13 +302,16 @@ pub fn validate_custom_ffmpeg_path(raw_path: &str) -> Result<ValidatedCustomFfmp
     validate_custom_ffmpeg_path_internal(raw_path, None)
 }
 
-/// Single authoritative runtime resolver returning the active executable (managed or custom FFmpeg)
-/// or active speech model (`models/<file>`).
+/// Single authoritative three-tier runtime resolver returning the active executable
+/// (`custom` FFmpeg override -> verified `downloaded` in DataRoot -> verified `bundled` seed in `<install_dir>/resources`)
+/// or active speech model (`models/<file>` -> bundled seed).
 #[derive(Clone)]
 pub struct ComponentResolver {
     ws_root: PathBuf,
     store: LocalStore,
     in_use: InUseRegistry,
+    bundled_root_override: Option<Option<PathBuf>>,
+    bundled_manifest_override: Option<BundledComponentsManifest>,
 }
 
 impl ComponentResolver {
@@ -310,7 +320,120 @@ impl ComponentResolver {
             ws_root,
             store,
             in_use,
+            bundled_root_override: None,
+            bundled_manifest_override: None,
         }
+    }
+
+    /// Creates a resolver pinned to an explicit bundled resource directory and manifest (used in tests).
+    pub fn with_bundled(
+        ws_root: PathBuf,
+        store: LocalStore,
+        in_use: InUseRegistry,
+        bundled_root: Option<PathBuf>,
+        bundled_manifest: Option<BundledComponentsManifest>,
+    ) -> Self {
+        Self {
+            ws_root,
+            store,
+            in_use,
+            bundled_root_override: Some(bundled_root),
+            bundled_manifest_override: bundled_manifest,
+        }
+    }
+
+    pub fn effective_bundled_root(&self) -> Option<PathBuf> {
+        match &self.bundled_root_override {
+            Some(opt) => opt.clone(),
+            None => bundled_manifest::resolve_process_resource_base_dir(),
+        }
+    }
+
+    pub fn effective_bundled_manifest(&self) -> BundledComponentsManifest {
+        match &self.bundled_manifest_override {
+            Some(m) => m.clone(),
+            None => bundled_manifest::embedded_bundled_manifest().clone(),
+        }
+    }
+
+    fn find_bundled_entry<'a>(
+        manifest: &'a BundledComponentsManifest,
+        component: &str,
+    ) -> Option<&'a BundledComponentEntry> {
+        manifest
+            .components
+            .iter()
+            .find(|c| c.component == component)
+    }
+
+    fn verify_and_cache_bundled_entry(
+        &self,
+        res_base: &Path,
+        manifest: &BundledComponentsManifest,
+        entry: &BundledComponentEntry,
+    ) -> Result<(), ResolverError> {
+        if let Some(q_row) = self
+            .store
+            .get_component_version(&entry.component, &entry.version)?
+        {
+            if q_row.status == "quarantined" {
+                let reason = q_row
+                    .quarantine_reason
+                    .unwrap_or_else(|| "Komponen bawaan dikarantina".to_string());
+                return Err(ResolverError::Missing(ComponentMissingAdvice {
+                    code: "E_COMPONENT_MISSING".to_string(),
+                    component: entry.component.clone(),
+                    version: Some(entry.version.clone()),
+                    message: format!(
+                        "Komponen bawaan '{}' ({}) gagal pemeriksaan integritas/kapabilitas ({}). Klik Perbaiki untuk memulihkan secara offline.",
+                        entry.component, entry.version, reason
+                    ),
+                    mentions_antivirus: true,
+                    repair_action: true,
+                }));
+            }
+        }
+
+        let install_hash = bundled_manifest::hash_install_path(res_base);
+        let cached = bundled_manifest::load_verify_cache(&self.store, &entry.component);
+        let (did_full, new_stamps) = bundled_manifest::verify_bundled_entry(
+            res_base,
+            entry,
+            false,
+            cached.as_ref(),
+            &manifest.build_id,
+            &install_hash,
+        )
+        .map_err(|reason| {
+            ResolverError::Missing(ComponentMissingAdvice {
+                code: "E_COMPONENT_MISSING".to_string(),
+                component: entry.component.clone(),
+                version: Some(entry.version.clone()),
+                message: format!(
+                    "Berkas komponen bawaan '{}' hilang atau rusak ({}). Antivirus mungkin memblokir atau menghapus berkasnya. Klik Perbaiki.",
+                    entry.component, reason
+                ),
+                mentions_antivirus: true,
+                repair_action: true,
+            })
+        })?;
+
+        if did_full {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let rec = BundledVerifyCacheRecord {
+                build_id: manifest.build_id.clone(),
+                install_path_sha256: install_hash,
+                version: entry.version.clone(),
+                file_stamps: new_stamps,
+                verified_at_secs: now,
+            };
+            bundled_manifest::save_verify_cache(&self.store, &entry.component, &rec);
+        }
+
+        Ok(())
     }
 
     /// Configures and verifies `custom_ffmpeg_path` using WARN mode via production `SidecarSupervisor`.
@@ -514,135 +637,196 @@ impl ComponentResolver {
             }
         }
 
-        let row = self.store.get_current_component(component)?.ok_or_else(|| {
-            ResolverError::Missing(ComponentMissingAdvice {
-                code: "E_COMPONENT_MISSING".to_string(),
-                component: component.to_string(),
-                version: None,
-                message: format!(
-                    "Component '{}' is not installed or vanished (antivirus software may have quarantined files). Click Repair to download/reinstall.",
-                    component
-                ),
-                mentions_antivirus: true,
-                repair_action: true,
-            })
-        })?;
+        // Tier 2: Verified active downloaded/updated version in DataRoot (`source != "bundled"`)
+        if let Some(row) = self
+            .store
+            .get_current_component(component)?
+            .filter(|r| r.source != "bundled")
+        {
+            if let Err(reason) = quick_verify_row(&self.ws_root, &row) {
+                tracing::error!(
+                    "Resolved downloaded component {} ({}) failed quick check: {}",
+                    component,
+                    crate::manifest::format_component_version(&row.version),
+                    reason
+                );
+                return Err(ResolverError::Missing(ComponentMissingAdvice {
+                    code: "E_COMPONENT_MISSING".to_string(),
+                    component: component.to_string(),
+                    version: Some(row.version),
+                    message: format!(
+                        "Active {} files missing or damaged ({}). Antivirus software may have removed or quarantined an executable. Click Repair to restore.",
+                        component, reason
+                    ),
+                    mentions_antivirus: true,
+                    repair_action: true,
+                }));
+            }
 
-        if let Err(reason) = quick_verify_row(&self.ws_root, &row) {
-            tracing::error!(
-                "Resolved component {} ({}) failed quick check: {}",
-                component,
-                crate::manifest::format_component_version(&row.version),
-                reason
-            );
-            return Err(ResolverError::Missing(ComponentMissingAdvice {
-                code: "E_COMPONENT_MISSING".to_string(),
-                component: component.to_string(),
-                version: Some(row.version),
-                message: format!(
-                    "Active {} files missing or damaged ({}). Antivirus software may have removed or quarantined an executable. Click Repair to re-download.",
-                    component, reason
-                ),
-                mentions_antivirus: true,
-                repair_action: true,
-            }));
-        }
-
-        let direct_path = security::resolve_component_path_with_root(
-            &self.ws_root,
-            component,
-            &row.version,
-            exe,
-        )?;
-        let path = if direct_path.is_file() {
-            direct_path
-        } else if component == "whisper-cli" && exe.eq_ignore_ascii_case("whisper-cli.exe") {
-            let nested = security::resolve_component_nested_exe_with_root(
+            let direct_path = security::resolve_component_path_with_root(
                 &self.ws_root,
                 component,
                 &row.version,
-                "Release",
                 exe,
             )?;
-            if nested.is_file() {
-                nested
+            let path = if direct_path.is_file() {
+                direct_path
+            } else if component == "whisper-cli" && exe.eq_ignore_ascii_case("whisper-cli.exe") {
+                let nested = security::resolve_component_nested_exe_with_root(
+                    &self.ws_root,
+                    component,
+                    &row.version,
+                    "Release",
+                    exe,
+                )?;
+                if nested.is_file() {
+                    nested
+                } else {
+                    direct_path
+                }
             } else {
                 direct_path
+            };
+            if !path.is_file() {
+                return Err(ResolverError::Missing(ComponentMissingAdvice {
+                    code: "E_COMPONENT_MISSING".to_string(),
+                    component: component.to_string(),
+                    version: Some(row.version),
+                    message: format!(
+                        "Executable '{}' missing for {} (antivirus software may have removed it). Click Repair to restore.",
+                        exe, component
+                    ),
+                    mentions_antivirus: true,
+                    repair_action: true,
+                }));
             }
-        } else {
-            direct_path
-        };
-        if !path.is_file() {
-            return Err(ResolverError::Missing(ComponentMissingAdvice {
-                code: "E_COMPONENT_MISSING".to_string(),
+
+            let lease = self.in_use.acquire(component, &row.version);
+            let source = if custom_fallback_reason.is_some() {
+                ResolutionSource::FallbackFromMissingCustom
+            } else {
+                ResolutionSource::ManagedInstalled
+            };
+
+            return Ok(ResolvedExecutable {
                 component: component.to_string(),
-                version: Some(row.version),
-                message: format!(
-                    "Executable '{}' missing for {} (antivirus software may have removed it). Click Repair to re-download.",
-                    exe, component
-                ),
-                mentions_antivirus: true,
-                repair_action: true,
-            }));
+                exe: exe.to_string(),
+                version: row.version,
+                path,
+                source,
+                warning: custom_fallback_reason,
+                _lease: Some(lease),
+            });
         }
 
-        let lease = self.in_use.acquire(component, &row.version);
-        let source = if custom_fallback_reason.is_some() {
-            ResolutionSource::FallbackFromMissingCustom
-        } else {
-            ResolutionSource::ManagedInstalled
-        };
+        // Tier 3: Verified bundled seed component in `<install_dir>/resources/components/`
+        let b_manifest = self.effective_bundled_manifest();
+        if let Some(bundled) = Self::find_bundled_entry(&b_manifest, component) {
+            if let Some(res_base) = self.effective_bundled_root() {
+                self.verify_and_cache_bundled_entry(&res_base, &b_manifest, bundled)?;
+                let path = bundled_manifest::resolve_bundled_entry_exe(&res_base, bundled, exe);
+                if !path.is_file() {
+                    return Err(ResolverError::Missing(ComponentMissingAdvice {
+                        code: "E_COMPONENT_MISSING".to_string(),
+                        component: component.to_string(),
+                        version: Some(bundled.version.clone()),
+                        message: format!(
+                            "Bundled executable '{}' missing for {} (antivirus may have quarantined it). Click Repair to restore.",
+                            exe, component
+                        ),
+                        mentions_antivirus: true,
+                        repair_action: true,
+                    }));
+                }
+                let source = if custom_fallback_reason.is_some() {
+                    ResolutionSource::FallbackFromMissingCustom
+                } else {
+                    ResolutionSource::BundledSeed
+                };
+                return Ok(ResolvedExecutable {
+                    component: component.to_string(),
+                    exe: exe.to_string(),
+                    version: bundled.version.clone(),
+                    path,
+                    source,
+                    warning: custom_fallback_reason,
+                    _lease: None,
+                });
+            }
+        }
 
-        Ok(ResolvedExecutable {
+        Err(ResolverError::Missing(ComponentMissingAdvice {
+            code: "E_COMPONENT_MISSING".to_string(),
             component: component.to_string(),
-            exe: exe.to_string(),
-            version: row.version,
-            path,
-            source,
-            warning: custom_fallback_reason,
-            _lease: Some(lease),
-        })
+            version: None,
+            message: format!(
+                "Component '{}' is not installed or vanished (antivirus software may have quarantined files). Click Repair to restore.",
+                component
+            ),
+            mentions_antivirus: true,
+            repair_action: true,
+        }))
     }
 
-    /// Resolves a verified active speech model under `models/<file>`.
+    /// Resolves a verified active speech model (downloaded in DataRoot `models/<file>`, else bundled seed).
     pub fn resolve_model(&self, model_filename: &str) -> Result<ResolvedModel, ResolverError> {
         let target = security::resolve_model_path_with_root(&self.ws_root, model_filename)?;
-        let row = self.store.get_current_component(model_filename)?.ok_or_else(|| {
-            ResolverError::Missing(ComponentMissingAdvice {
-                code: "E_COMPONENT_MISSING".to_string(),
-                component: model_filename.to_string(),
-                version: None,
-                message: format!(
-                    "Model '{}' is not installed or missing (antivirus may have quarantined files). Click Repair to download.",
-                    model_filename
-                ),
-                mentions_antivirus: true,
-                repair_action: true,
-            })
-        })?;
+        if let Some(row) = self
+            .store
+            .get_current_component(model_filename)?
+            .filter(|r| r.source != "bundled")
+        {
+            if let Err(reason) = quick_verify_row(&self.ws_root, &row) {
+                return Err(ResolverError::Missing(ComponentMissingAdvice {
+                    code: "E_COMPONENT_MISSING".to_string(),
+                    component: model_filename.to_string(),
+                    version: Some(row.version),
+                    message: format!(
+                        "Model '{}' failed integrity quick-check ({}). Antivirus may have modified/removed it. Click Repair to restore.",
+                        model_filename, reason
+                    ),
+                    mentions_antivirus: true,
+                    repair_action: true,
+                }));
+            }
 
-        if let Err(reason) = quick_verify_row(&self.ws_root, &row) {
-            return Err(ResolverError::Missing(ComponentMissingAdvice {
-                code: "E_COMPONENT_MISSING".to_string(),
-                component: model_filename.to_string(),
-                version: Some(row.version),
-                message: format!(
-                    "Model '{}' failed integrity quick-check ({}). Antivirus may have modified/removed it. Click Repair to re-download.",
-                    model_filename, reason
-                ),
-                mentions_antivirus: true,
-                repair_action: true,
-            }));
+            return Ok(ResolvedModel {
+                model: model_filename.to_string(),
+                version: row.version,
+                path: target,
+            });
         }
 
-        Ok(ResolvedModel {
-            model: model_filename.to_string(),
-            version: row.version,
-            path: target,
-        })
+        let b_manifest = self.effective_bundled_manifest();
+        if let Some(bundled) = Self::find_bundled_entry(&b_manifest, model_filename) {
+            if let Some(res_base) = self.effective_bundled_root() {
+                self.verify_and_cache_bundled_entry(&res_base, &b_manifest, bundled)?;
+                let bundled_path = bundled_manifest::resolve_bundled_entry_dir(&res_base, bundled)
+                    .join(model_filename);
+                if bundled_path.is_file() {
+                    return Ok(ResolvedModel {
+                        model: model_filename.to_string(),
+                        version: bundled.version.clone(),
+                        path: bundled_path,
+                    });
+                }
+            }
+        }
+
+        Err(ResolverError::Missing(ComponentMissingAdvice {
+            code: "E_COMPONENT_MISSING".to_string(),
+            component: model_filename.to_string(),
+            version: None,
+            message: format!(
+                "Model '{}' is not installed or missing (antivirus may have quarantined files). Click Repair to download.",
+                model_filename
+            ),
+            mentions_antivirus: true,
+            repair_action: true,
+        }))
     }
 
-    /// Collects full diagnostics snapshot across all installed/quarantined components and custom FFmpeg.
+    /// Collects full diagnostics snapshot across bundled seeds + SQLite downloaded/quarantined versions + custom FFmpeg.
     pub fn diagnostics_snapshot(&self) -> Result<ComponentDiagnosticsSnapshot, ResolverError> {
         let custom_ffmpeg = self.get_custom_ffmpeg_status()?;
         if custom_ffmpeg.enabled && custom_ffmpeg.warning_flag {
@@ -653,34 +837,48 @@ impl ComponentResolver {
             );
         }
 
+        let b_manifest = self.effective_bundled_manifest();
+        let b_root = self.effective_bundled_root();
         let all_rows = self.store.list_all_components()?;
         let mut by_comp: std::collections::BTreeMap<String, Vec<ComponentRow>> =
             std::collections::BTreeMap::new();
         for r in all_rows {
             by_comp.entry(r.component.clone()).or_default().push(r);
         }
+        if b_root.is_some() {
+            for b in &b_manifest.components {
+                by_comp.entry(b.component.clone()).or_default();
+            }
+        }
 
         let mut components = Vec::new();
         for (comp_name, rows) in by_comp {
+            let bundled_entry = b_root
+                .as_ref()
+                .and_then(|_| Self::find_bundled_entry(&b_manifest, &comp_name));
             let kind = rows
                 .first()
                 .map(|r| r.kind.clone())
+                .or_else(|| bundled_entry.map(|b| b.kind.clone()))
                 .unwrap_or_else(|| "bin".to_string());
-            let current_version = rows
+
+            let active_downloaded_ver = rows
                 .iter()
-                .find(|r| r.is_current && r.status == "installed")
+                .find(|r| r.is_current && r.status == "installed" && r.source != "bundled")
                 .map(|r| r.version.clone());
             let previous_version = rows
                 .iter()
-                .find(|r| r.is_previous && r.status == "installed")
+                .find(|r| r.is_previous && r.status == "installed" && r.source != "bundled")
                 .map(|r| r.version.clone());
+            let bundled_version = bundled_entry.map(|b| b.version.clone());
 
-            let (active_source, active_path, missing_advice) = if kind == "bin" {
+            let (active_source, active_path, resolved_version, missing_advice) = if kind == "bin" {
                 if let Some(exe) = crate::installer::primary_executable_for_component(&comp_name) {
                     match self.resolve_executable(&comp_name, exe) {
                         Ok(resolved) => {
                             let src = match resolved.source {
-                                ResolutionSource::ManagedInstalled => "managed",
+                                ResolutionSource::ManagedInstalled => "downloaded",
+                                ResolutionSource::BundledSeed => "bundled",
                                 ResolutionSource::CustomFfmpeg => "custom",
                                 ResolutionSource::FallbackFromMissingCustom => "fallback",
                             };
@@ -689,26 +887,56 @@ impl ComponentResolver {
                                 Some(security::redact_sensitive_text(
                                     &resolved.path.to_string_lossy(),
                                 )),
+                                Some(resolved.version),
                                 None,
                             )
                         }
-                        Err(e) => ("missing".to_string(), None, e.missing_advice().cloned()),
+                        Err(e) => (
+                            "missing".to_string(),
+                            None,
+                            None,
+                            e.missing_advice().cloned(),
+                        ),
                     }
                 } else {
-                    ("missing".to_string(), None, None)
+                    ("missing".to_string(), None, None, None)
                 }
             } else {
                 match self.resolve_model(&comp_name) {
-                    Ok(m) => (
-                        "managed".to_string(),
-                        Some(security::redact_sensitive_text(&m.path.to_string_lossy())),
+                    Ok(m) => {
+                        let is_downloaded = active_downloaded_ver
+                            .as_deref()
+                            .is_some_and(|v| v == m.version);
+                        (
+                            if is_downloaded {
+                                "downloaded"
+                            } else {
+                                "bundled"
+                            }
+                            .to_string(),
+                            Some(security::redact_sensitive_text(&m.path.to_string_lossy())),
+                            Some(m.version),
+                            None,
+                        )
+                    }
+                    Err(e) => (
+                        "missing".to_string(),
                         None,
+                        None,
+                        e.missing_advice().cloned(),
                     ),
-                    Err(e) => ("missing".to_string(), None, e.missing_advice().cloned()),
                 }
             };
 
-            let versions = rows
+            let current_version = resolved_version.or(active_downloaded_ver.clone());
+            let bundled_quarantined = bundled_version.as_ref().is_some_and(|bv| {
+                rows.iter()
+                    .any(|r| &r.version == bv && r.status == "quarantined")
+            });
+            let can_rollback_to_bundled =
+                active_source == "downloaded" && bundled_version.is_some() && !bundled_quarantined;
+
+            let mut versions: Vec<ComponentVersionView> = rows
                 .into_iter()
                 .map(|r| {
                     let cap = r
@@ -721,6 +949,7 @@ impl ComponentResolver {
                         version: r.version,
                         kind: r.kind,
                         status: r.status,
+                        source: r.source,
                         is_current: r.is_current,
                         is_previous: r.is_previous,
                         manifest_sequence: r.manifest_sequence as f64,
@@ -731,11 +960,45 @@ impl ComponentResolver {
                 })
                 .collect();
 
+            if let Some(b_entry) = bundled_entry {
+                if !versions.iter().any(|v| v.version == b_entry.version) {
+                    let cached_cap = b_root
+                        .as_ref()
+                        .and_then(|root| {
+                            let hash = bundled_manifest::hash_install_path(root);
+                            bundled_manifest::load_cap_cache(&self.store, &comp_name).filter(|c| {
+                                c.build_id == b_manifest.build_id
+                                    && c.install_path_sha256 == hash
+                                    && c.version == b_entry.version
+                            })
+                        })
+                        .map(|c| CapabilityReportView::from(&c.capability_report));
+                    versions.push(ComponentVersionView {
+                        version: b_entry.version.clone(),
+                        kind: b_entry.kind.clone(),
+                        status: if active_source == "missing" {
+                            "missing".to_string()
+                        } else {
+                            "installed".to_string()
+                        },
+                        source: "bundled".to_string(),
+                        is_current: active_source == "bundled" || active_source == "fallback",
+                        is_previous: active_source == "downloaded",
+                        manifest_sequence: 0.0,
+                        installed_at: 0.0,
+                        quarantine_reason: None,
+                        capability_report: cached_cap,
+                    });
+                }
+            }
+
             components.push(ComponentStateSummary {
                 component: comp_name,
                 kind,
                 current_version,
                 previous_version,
+                bundled_version,
+                can_rollback_to_bundled,
                 active_source,
                 active_path,
                 versions,
@@ -1058,5 +1321,198 @@ mod tests {
         assert!(advice.mentions_antivirus);
         assert!(advice.repair_action);
         assert!(advice.message.to_lowercase().contains("antivirus"));
+    }
+
+    #[tokio::test]
+    async fn test_resolver_tiering_custom_over_downloaded_over_bundled() {
+        let (tmp, ws, store, in_use, _) = setup_resolver();
+        let res_dir = tmp.path().join("install_resources");
+        fs::create_dir_all(res_dir.join("resources/components/qjs/v0.18.0")).unwrap();
+        fs::create_dir_all(res_dir.join("resources/components/ffmpeg/n9.0.2")).unwrap();
+        fs::create_dir_all(res_dir.join("resources/models")).unwrap();
+        fs::write(
+            res_dir.join("resources/components/qjs/v0.18.0/qjs.exe"),
+            b"bundled-qjs",
+        )
+        .unwrap();
+        fs::write(
+            res_dir.join("resources/components/ffmpeg/n9.0.2/ffmpeg.exe"),
+            b"bundled-ffmpeg",
+        )
+        .unwrap();
+        fs::write(
+            res_dir.join("resources/components/ffmpeg/n9.0.2/ffprobe.exe"),
+            b"bundled-ffprobe",
+        )
+        .unwrap();
+        fs::write(
+            res_dir.join("resources/models/ggml-small-q5_1.bin"),
+            b"bundled-small-q5_1",
+        )
+        .unwrap();
+
+        let bmanifest = bundled_manifest::scan_bundled_resources_tree(
+            &res_dir.join("resources"),
+            "test-build-tiering",
+            &[
+                "ffmpeg".to_string(),
+                "qjs".to_string(),
+                "ggml-small-q5_1.bin".to_string(),
+            ],
+        )
+        .unwrap();
+
+        let resolver = ComponentResolver::with_bundled(
+            ws.clone(),
+            store.clone(),
+            in_use.clone(),
+            Some(res_dir.clone()),
+            Some(bmanifest.clone()),
+        );
+
+        // 1. Clean DataRoot resolves to BundledSeed tier
+        let qjs_bundled = resolver.resolve_executable("qjs", "qjs.exe").unwrap();
+        assert_eq!(qjs_bundled.source, ResolutionSource::BundledSeed);
+        assert_eq!(qjs_bundled.version, "v0.18.0");
+        assert!(qjs_bundled.path.starts_with(&res_dir));
+
+        let model_bundled = resolver.resolve_model("ggml-small-q5_1.bin").unwrap();
+        assert!(model_bundled.path.starts_with(&res_dir));
+
+        let snap_bundled = resolver.diagnostics_snapshot().unwrap();
+        let model_view = snap_bundled
+            .components
+            .iter()
+            .find(|c| c.component == "ggml-small-q5_1.bin")
+            .unwrap();
+        assert_eq!(model_view.active_source, "bundled");
+        let qjs_view = snap_bundled
+            .components
+            .iter()
+            .find(|c| c.component == "qjs")
+            .unwrap();
+        assert_eq!(qjs_view.active_source, "bundled");
+        assert!(!qjs_view.can_rollback_to_bundled);
+        assert_eq!(qjs_view.bundled_version.as_deref(), Some("v0.18.0"));
+
+        // 2. Installed downloaded version overrides BundledSeed
+        install_dummy_bin(
+            tmp.path(),
+            &ws,
+            &store,
+            &in_use,
+            "qjs",
+            "v0.19.0",
+            vec![("qjs.exe", b"downloaded-qjs")],
+        )
+        .await;
+        let qjs_dl = resolver.resolve_executable("qjs", "qjs.exe").unwrap();
+        assert_eq!(qjs_dl.source, ResolutionSource::ManagedInstalled);
+        assert_eq!(qjs_dl.version, "v0.19.0");
+
+        let snap_dl = resolver.diagnostics_snapshot().unwrap();
+        let qjs_dl_view = snap_dl
+            .components
+            .iter()
+            .find(|c| c.component == "qjs")
+            .unwrap();
+        assert_eq!(qjs_dl_view.active_source, "downloaded");
+        assert!(qjs_dl_view.can_rollback_to_bundled);
+        assert_eq!(qjs_dl_view.bundled_version.as_deref(), Some("v0.18.0"));
+
+        // 3. Custom FFmpeg overrides both Downloaded & Bundled
+        install_dummy_bin(
+            tmp.path(),
+            &ws,
+            &store,
+            &in_use,
+            "ffmpeg",
+            "n9.0.3",
+            vec![("ffmpeg.exe", b"dl-ffmpeg"), ("ffprobe.exe", b"dl-ffprobe")],
+        )
+        .await;
+        let custom_dir = tmp.path().join("custom_ff");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom_ff = custom_dir.join("ffmpeg.exe");
+        fs::write(&custom_ff, b"custom-ff").unwrap();
+        fs::write(custom_dir.join("ffprobe.exe"), b"custom-fp").unwrap();
+        resolver
+            .set_custom_ffmpeg_path_with_verifier(&custom_ff.to_string_lossy(), |_, _| async {
+                Ok(CapabilityReport {
+                    component: "ffmpeg".to_string(),
+                    version: "custom".to_string(),
+                    mode: "warn".to_string(),
+                    status: CapabilityStatus::Pass,
+                    checked_at: 2000,
+                    reported_version: Some("9.0.2".to_string()),
+                    reasons: vec![],
+                    warnings: vec![],
+                    ffmpeg: None,
+                })
+            })
+            .await
+            .unwrap();
+
+        let ff_custom = resolver.resolve_executable("ffmpeg", "ffmpeg.exe").unwrap();
+        assert_eq!(ff_custom.source, ResolutionSource::CustomFfmpeg);
+
+        // Removing custom falls back to downloaded; deactivating downloaded falls back to bundled
+        store.set_setting(SETTING_CUSTOM_FFMPEG_PATH, "").unwrap();
+        assert_eq!(
+            resolver
+                .resolve_executable("ffmpeg", "ffmpeg.exe")
+                .unwrap()
+                .source,
+            ResolutionSource::ManagedInstalled
+        );
+        store.deactivate_downloaded_component("ffmpeg").unwrap();
+        let ff_back_bundled = resolver.resolve_executable("ffmpeg", "ffmpeg.exe").unwrap();
+        assert_eq!(ff_back_bundled.source, ResolutionSource::BundledSeed);
+        assert_eq!(ff_back_bundled.version, "n9.0.2");
+    }
+
+    #[test]
+    fn test_antivirus_deleted_bundled_file_returns_e_component_missing_with_repair_hint() {
+        let (tmp, ws, store, in_use, _) = setup_resolver();
+        let res_dir = tmp.path().join("install_resources_av");
+        let qjs_path = res_dir.join("resources/components/qjs/v0.18.0/qjs.exe");
+        fs::create_dir_all(qjs_path.parent().unwrap()).unwrap();
+        fs::write(&qjs_path, b"bundled-qjs-av").unwrap();
+        let bmanifest = bundled_manifest::scan_bundled_resources_tree(
+            &res_dir.join("resources"),
+            "test-build-av",
+            &["qjs".to_string()],
+        )
+        .unwrap();
+
+        let resolver =
+            ComponentResolver::with_bundled(ws, store, in_use, Some(res_dir), Some(bmanifest));
+        assert_eq!(
+            resolver
+                .resolve_executable("qjs", "qjs.exe")
+                .unwrap()
+                .source,
+            ResolutionSource::BundledSeed
+        );
+
+        // Simulate antivirus deleting bundled executable on disk
+        fs::remove_file(&qjs_path).unwrap();
+
+        let err = resolver
+            .resolve_executable("qjs", "qjs.exe")
+            .err()
+            .expect("must fail when bundled file deleted by AV");
+        assert_eq!(err.error_code(), "E_COMPONENT_MISSING");
+        let advice = err.missing_advice().expect("advice present");
+        assert!(advice.mentions_antivirus);
+        assert!(advice.repair_action);
+
+        let snap = resolver.diagnostics_snapshot().unwrap();
+        let qjs_view = snap
+            .components
+            .iter()
+            .find(|c| c.component == "qjs")
+            .unwrap();
+        assert_eq!(qjs_view.active_source, "missing");
     }
 }

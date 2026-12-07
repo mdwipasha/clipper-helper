@@ -290,7 +290,9 @@ function makeOverview(): ComponentsOverview {
           kind: 'bin',
           current_version: 'n9.0.2',
           previous_version: null,
-          active_source: 'managed',
+          bundled_version: 'n9.0.2',
+          can_rollback_to_bundled: false,
+          active_source: 'bundled',
           active_path: 'bin/ffmpeg/n9.0.2/ffmpeg.exe',
           versions: [],
           missing_advice: null,
@@ -321,6 +323,7 @@ function makeOverview(): ComponentsOverview {
       consecutive_slow_runs: 0,
       options: [],
     },
+    auto_update_check_enabled: false,
   };
 }
 

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,8 @@ pub struct BundledVerifyCacheRecord {
 pub struct BundledFileStamp {
     pub size_bytes: u64,
     pub mtime_secs: u64,
+    #[serde(default)]
+    pub mtime_nanos: u32,
 }
 
 /// Cached one-time capability check result for a bundled component, keyed by `build_id` + hashed install path.
@@ -91,6 +93,40 @@ static PARSED_EMBEDDED: LazyLock<BundledComponentsManifest> = LazyLock::new(|| {
         components: Vec::new(),
     })
 });
+
+static PROCESS_RESOURCE_BASE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Registers the Tauri application resource directory once during app startup.
+pub fn register_process_resource_base_dir(dir: PathBuf) {
+    let _ = PROCESS_RESOURCE_BASE_DIR.set(dir);
+}
+
+/// Resolves the bundled resource root:
+/// 1) `CLIPPER_BUNDLED_RESOURCES_DIR` env override (tests/smoke verification)
+/// 2) Registered Tauri resource base dir (`<install_dir>`)
+/// 3) Executable directory if `resources/components` or `resources/models` exists nearby.
+pub fn resolve_process_resource_base_dir() -> Option<PathBuf> {
+    if let Some(env_dir) = std::env::var_os("CLIPPER_BUNDLED_RESOURCES_DIR") {
+        let p = PathBuf::from(env_dir);
+        if !p.as_os_str().is_empty() && p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(reg) = PROCESS_RESOURCE_BASE_DIR.get() {
+        if reg.is_dir() {
+            return Some(reg.clone());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let res = parent.join("resources");
+            if res.join("components").is_dir() || res.join("models").is_dir() {
+                return Some(parent.to_path_buf());
+            }
+        }
+    }
+    None
+}
 
 /// Returns the compile-time embedded bundled components manifest.
 pub fn embedded_bundled_manifest() -> &'static BundledComponentsManifest {
@@ -127,13 +163,83 @@ pub fn parse_bundled_config_list(csv: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn file_mtime_secs(path: &Path) -> u64 {
+pub fn file_mtime_stamp(path: &Path) -> (u64, u32) {
     fs::metadata(path)
         .ok()
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map(|d| (d.as_secs(), d.subsec_nanos()))
+        .unwrap_or((0, 0))
+}
+
+pub fn load_verify_cache(
+    store: &crate::store::LocalStore,
+    component: &str,
+) -> Option<BundledVerifyCacheRecord> {
+    let key = format!("bundled_verify_cache_v1:{}", component);
+    store
+        .get_setting(&key)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<BundledVerifyCacheRecord>(&raw).ok())
+}
+
+pub fn save_verify_cache(
+    store: &crate::store::LocalStore,
+    component: &str,
+    rec: &BundledVerifyCacheRecord,
+) {
+    let key = format!("bundled_verify_cache_v1:{}", component);
+    if let Ok(json) = serde_json::to_string(rec) {
+        let _ = store.set_setting(&key, &json);
+    }
+}
+
+pub fn load_cap_cache(
+    store: &crate::store::LocalStore,
+    component: &str,
+) -> Option<BundledCapCacheRecord> {
+    let key = format!("bundled_cap_cache_v1:{}", component);
+    store
+        .get_setting(&key)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<BundledCapCacheRecord>(&raw).ok())
+}
+
+pub fn save_cap_cache(
+    store: &crate::store::LocalStore,
+    component: &str,
+    rec: &BundledCapCacheRecord,
+) {
+    let key = format!("bundled_cap_cache_v1:{}", component);
+    if let Ok(json) = serde_json::to_string(rec) {
+        let _ = store.set_setting(&key, &json);
+    }
+}
+
+pub fn clear_component_caches(store: &crate::store::LocalStore, component: &str) {
+    let _ = store.delete_setting(&format!("bundled_verify_cache_v1:{}", component));
+    let _ = store.delete_setting(&format!("bundled_cap_cache_v1:{}", component));
+}
+
+pub fn resolve_bundled_entry_exe(
+    resource_base_dir: &Path,
+    entry: &BundledComponentEntry,
+    exe: &str,
+) -> PathBuf {
+    let base_dir = resolve_bundled_entry_dir(resource_base_dir, entry);
+    let direct = base_dir.join(exe);
+    if direct.is_file() {
+        return direct;
+    }
+    if entry.component == "whisper-cli" && exe.eq_ignore_ascii_case("whisper-cli.exe") {
+        let nested = base_dir.join("Release").join(exe);
+        if nested.is_file() {
+            return nested;
+        }
+    }
+    direct
 }
 
 pub fn compute_sha256_and_size(path: &Path) -> Result<(String, u64), std::io::Error> {
@@ -357,10 +463,13 @@ pub fn verify_bundled_entry(
                 meta.len()
             ));
         }
-        let mtime = file_mtime_secs(&p);
+        let (mtime_secs, mtime_nanos) = file_mtime_stamp(&p);
         if cache_hit {
             match cached_map.get(f.path.as_str()) {
-                Some(stamp) if stamp.size_bytes == meta.len() && stamp.mtime_secs == mtime => {}
+                Some(stamp)
+                    if stamp.size_bytes == meta.len()
+                        && stamp.mtime_secs == mtime_secs
+                        && stamp.mtime_nanos == mtime_nanos => {}
                 _ => {
                     need_full_hash = true;
                 }
@@ -370,7 +479,8 @@ pub fn verify_bundled_entry(
             f.path.clone(),
             BundledFileStamp {
                 size_bytes: meta.len(),
-                mtime_secs: mtime,
+                mtime_secs,
+                mtime_nanos,
             },
         );
     }

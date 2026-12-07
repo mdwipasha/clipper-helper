@@ -1060,6 +1060,8 @@ export function DevPanel() {
                       </span>
                       <span
                         className={`text-[10px] px-1.5 py-0.5 rounded border font-bold ${
+                          state.active_source === 'downloaded' ||
+                          state.active_source === 'bundled' ||
                           state.active_source === 'managed'
                             ? 'bg-emerald-950/60 border-emerald-800 text-emerald-300'
                             : state.active_source === 'custom'

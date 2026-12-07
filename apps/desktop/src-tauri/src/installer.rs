@@ -25,9 +25,13 @@ use crate::archive::{
     compute_file_sha256_and_size, extract_verified_archive_with_options, ArchiveError,
     ArchiveLimits, ExtractedFileRecord,
 };
+use crate::bundled_manifest::{
+    self, BundledCapCacheRecord, BundledComponentEntry, BundledComponentsManifest,
+    BundledVerifyCacheRecord,
+};
 use crate::capabilities::{
     verify_installed_component_capabilities, CapabilityError, CapabilityReport,
-    CapabilityReportView, VerifyMode,
+    CapabilityReportView, CapabilityStatus, VerifyMode,
 };
 use crate::manifest::ComponentManifestEntry;
 use crate::net::NetError;
@@ -1053,6 +1057,11 @@ pub fn gc_component_versions(
 
     let mut non_current_installed: Vec<ComponentRow> = Vec::new();
     for r in rows {
+        if r.source == "bundled" {
+            // Bundled seed versions reside in the read-only install directory and are immune to GC.
+            kept_versions.push(r.version);
+            continue;
+        }
         if r.kind != "bin" {
             if r.is_current {
                 kept_versions.push(r.version);
@@ -1107,13 +1116,97 @@ pub fn gc_component_versions(
     })
 }
 
-/// Switches a binary component back to its `previous` installed version (or specific target version).
+/// Switches a binary component back to its `previous` installed version (or explicit `target_version` / `"bundled"` seed).
 pub fn rollback_component(
     ws_root: &Path,
     store: &LocalStore,
     component: &str,
     target_version: Option<&str>,
 ) -> Result<String, InstallError> {
+    let res_base = bundled_manifest::resolve_process_resource_base_dir();
+    let manifest = bundled_manifest::embedded_bundled_manifest();
+    rollback_component_with_bundled(
+        ws_root,
+        store,
+        component,
+        target_version,
+        res_base.as_deref(),
+        manifest,
+    )
+}
+
+/// Testable rollback helper supporting rolling back to a prior downloaded version OR the immutable bundled seed.
+pub fn rollback_component_with_bundled(
+    ws_root: &Path,
+    store: &LocalStore,
+    component: &str,
+    target_version: Option<&str>,
+    bundled_root: Option<&Path>,
+    bundled_manifest: &BundledComponentsManifest,
+) -> Result<String, InstallError> {
+    let bundled_entry = bundled_manifest
+        .components
+        .iter()
+        .find(|c| c.component == component);
+
+    let wants_bundled = match (target_version, bundled_entry) {
+        (Some("bundled"), _) => true,
+        (Some(tv), Some(b))
+            if tv == b.version
+                && store
+                    .get_component_version(component, tv)?
+                    .is_none_or(|r| r.source == "bundled") =>
+        {
+            true
+        }
+        (None, Some(_)) => store.get_previous_component(component)?.is_none(),
+        _ => false,
+    };
+
+    if wants_bundled {
+        let b = bundled_entry.ok_or_else(|| InstallError::ComponentMissing {
+            component: component.to_string(),
+            detail: "Tidak ada versi bawaan (bundled) untuk komponen ini.".to_string(),
+        })?;
+        let res_base = bundled_root.ok_or_else(|| InstallError::ComponentMissing {
+            component: component.to_string(),
+            detail: "Direktori sumber daya bawaan tidak ditemukan.".to_string(),
+        })?;
+        let install_hash = bundled_manifest::hash_install_path(res_base);
+        let (_, new_stamps) = bundled_manifest::verify_bundled_entry(
+            res_base,
+            b,
+            true,
+            None,
+            &bundled_manifest.build_id,
+            &install_hash,
+        )
+        .map_err(|reason| InstallError::ComponentMissing {
+            component: component.to_string(),
+            detail: reason,
+        })?;
+
+        bundled_manifest::save_verify_cache(
+            store,
+            component,
+            &BundledVerifyCacheRecord {
+                build_id: bundled_manifest.build_id.clone(),
+                install_path_sha256: install_hash,
+                version: b.version.clone(),
+                file_stamps: new_stamps,
+                verified_at_secs: unix_now_secs(),
+            },
+        );
+        let _ = store.delete_component_version_row(component, &b.version);
+        store.deactivate_downloaded_component(component)?;
+        tracing::info!(
+            "Rolled back component '{}' to bundled seed '{}'",
+            component,
+            b.version
+        );
+        return Ok(b.version.clone());
+    }
+
     let target = match target_version {
         Some(v) => v.to_string(),
         None => {
@@ -1535,28 +1628,40 @@ pub fn quick_verify_row(ws_root: &Path, row: &ComponentRow) -> Result<(), String
     }
 }
 
-/// Runs a **full SHA-256 hash verification** (`Verify / Repair` check) on the active version of a component.
+/// Runs a **full SHA-256 hash verification** (`Verify / Repair` check) on the currently active
+/// tier (`downloaded` in DataRoot OR `bundled` seed in `<install_dir>/resources`).
 pub async fn verify_active_component_full(
     ws_root: &Path,
     store: &LocalStore,
     component: &str,
 ) -> VerifyRepairOutcome {
-    let curr = match store.get_current_component(component) {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            return VerifyRepairOutcome {
-                component: component.to_string(),
-                version: None,
-                intact: false,
-                repaired: false,
-                error_code: Some("E_COMPONENT_MISSING".to_string()),
-                message: format!(
-                    "No active version installed for '{}'. If files vanished due to antivirus software, click Repair to re-download.",
-                    component
-                ),
-                capability_report: None,
-            };
-        }
+    let res_base = bundled_manifest::resolve_process_resource_base_dir();
+    let manifest = bundled_manifest::embedded_bundled_manifest();
+    verify_active_component_full_with_bundled(
+        ws_root,
+        store,
+        component,
+        res_base.as_deref(),
+        manifest,
+        None::<DefaultCapCheckHook>,
+    )
+    .await
+}
+
+pub async fn verify_active_component_full_with_bundled<F, Fut>(
+    ws_root: &Path,
+    store: &LocalStore,
+    component: &str,
+    bundled_root: Option<&Path>,
+    bundled_manifest: &BundledComponentsManifest,
+    capability_checker: Option<F>,
+) -> VerifyRepairOutcome
+where
+    F: FnOnce(String, PathBuf, String) -> Fut,
+    Fut: std::future::Future<Output = Result<CapabilityReport, CapabilityError>>,
+{
+    let active_downloaded = match store.get_current_component(component) {
+        Ok(opt) => opt.filter(|r| r.source != "bundled"),
         Err(e) => {
             return VerifyRepairOutcome {
                 component: component.to_string(),
@@ -1568,6 +1673,52 @@ pub async fn verify_active_component_full(
                 capability_report: None,
             };
         }
+    };
+
+    let Some(curr) = active_downloaded else {
+        let Some(bundled_entry) = bundled_manifest
+            .components
+            .iter()
+            .find(|c| c.component == component)
+        else {
+            return VerifyRepairOutcome {
+                component: component.to_string(),
+                version: None,
+                intact: false,
+                repaired: false,
+                error_code: Some("E_COMPONENT_MISSING".to_string()),
+                message: format!(
+                    "No active version installed for '{}'. If files vanished due to antivirus software, click Repair to install.",
+                    component
+                ),
+                capability_report: None,
+            };
+        };
+
+        let Some(res_base) = bundled_root else {
+            return VerifyRepairOutcome {
+                component: component.to_string(),
+                version: Some(bundled_entry.version.clone()),
+                intact: false,
+                repaired: false,
+                error_code: Some("E_COMPONENT_MISSING".to_string()),
+                message: format!(
+                    "Bundled resources directory missing for '{}'. Click Repair to re-download.",
+                    component
+                ),
+                capability_report: None,
+            };
+        };
+
+        return verify_bundled_entry_full(
+            ws_root,
+            store,
+            res_base,
+            bundled_manifest,
+            bundled_entry,
+            capability_checker,
+        )
+        .await;
     };
 
     let base_dir = if curr.kind == "model" {
@@ -1844,6 +1995,414 @@ where
             .as_ref()
             .map(CapabilityReportView::from),
     })
+}
+
+async fn verify_bundled_entry_full<F, Fut>(
+    ws_root: &Path,
+    store: &LocalStore,
+    res_base: &Path,
+    bundled_manifest: &BundledComponentsManifest,
+    entry: &BundledComponentEntry,
+    capability_checker: Option<F>,
+) -> VerifyRepairOutcome
+where
+    F: FnOnce(String, PathBuf, String) -> Fut,
+    Fut: std::future::Future<Output = Result<CapabilityReport, CapabilityError>>,
+{
+    let install_hash = bundled_manifest::hash_install_path(res_base);
+    let check_res = bundled_manifest::verify_bundled_entry(
+        res_base,
+        entry,
+        true,
+        None,
+        &bundled_manifest.build_id,
+        &install_hash,
+    );
+    let stamps = match check_res {
+        Ok((_, s)) => s,
+        Err(err_msg) => {
+            let files_json = serde_json::to_string(&entry.files).unwrap_or_else(|_| "[]".into());
+            let _ = store.quarantine_and_rollback_component(
+                &entry.component,
+                &entry.version,
+                &entry.kind,
+                &entry.rel_root,
+                0,
+                &files_json,
+                unix_now_secs(),
+                &err_msg,
+                None,
+            );
+            bundled_manifest::clear_component_caches(store, &entry.component);
+            return VerifyRepairOutcome {
+                component: entry.component.clone(),
+                version: Some(entry.version.clone()),
+                intact: false,
+                repaired: false,
+                error_code: Some("E_COMPONENT_MISSING".to_string()),
+                message: format!(
+                    "{}. Antivirus software may have quarantined or removed bundled files. Click Repair.",
+                    err_msg
+                ),
+                capability_report: None,
+            };
+        }
+    };
+
+    bundled_manifest::save_verify_cache(
+        store,
+        &entry.component,
+        &BundledVerifyCacheRecord {
+            build_id: bundled_manifest.build_id.clone(),
+            install_path_sha256: install_hash.clone(),
+            version: entry.version.clone(),
+            file_stamps: stamps,
+            verified_at_secs: unix_now_secs(),
+        },
+    );
+
+    if entry.kind == "bin" {
+        let base_dir = bundled_manifest::resolve_bundled_entry_dir(res_base, entry);
+        let cap_res = match capability_checker {
+            Some(f) => {
+                f(
+                    entry.component.clone(),
+                    base_dir.clone(),
+                    entry.version.clone(),
+                )
+                .await
+            }
+            None => {
+                let supervisor = SidecarSupervisor::new();
+                verify_installed_component_capabilities(
+                    &entry.component,
+                    &base_dir,
+                    &entry.version,
+                    VerifyMode::Strict,
+                    &supervisor,
+                    ws_root,
+                )
+                .await
+            }
+        };
+        match cap_res {
+            Ok(cap_report) => {
+                bundled_manifest::save_cap_cache(
+                    store,
+                    &entry.component,
+                    &BundledCapCacheRecord {
+                        build_id: bundled_manifest.build_id.clone(),
+                        install_path_sha256: install_hash,
+                        version: entry.version.clone(),
+                        capability_report: cap_report.clone(),
+                        verified_at_secs: unix_now_secs(),
+                    },
+                );
+                let _ = store.delete_component_version_row(&entry.component, &entry.version);
+                VerifyRepairOutcome {
+                    component: entry.component.clone(),
+                    version: Some(entry.version.clone()),
+                    intact: true,
+                    repaired: false,
+                    error_code: None,
+                    message: "Bundled component passed full SHA-256 and capability verification"
+                        .to_string(),
+                    capability_report: Some(CapabilityReportView::from(&cap_report)),
+                }
+            }
+            Err(cap_err) => {
+                let reason = cap_err.to_string();
+                let report_json = cap_err.report().and_then(|r| serde_json::to_string(r).ok());
+                let files_json =
+                    serde_json::to_string(&entry.files).unwrap_or_else(|_| "[]".into());
+                let _ = store.quarantine_and_rollback_component(
+                    &entry.component,
+                    &entry.version,
+                    "bin",
+                    &entry.rel_root,
+                    0,
+                    &files_json,
+                    unix_now_secs(),
+                    &reason,
+                    report_json.as_deref(),
+                );
+                bundled_manifest::clear_component_caches(store, &entry.component);
+                VerifyRepairOutcome {
+                    component: entry.component.clone(),
+                    version: Some(entry.version.clone()),
+                    intact: false,
+                    repaired: false,
+                    error_code: Some(cap_err.error_code().to_string()),
+                    message: reason,
+                    capability_report: cap_err.report().map(CapabilityReportView::from),
+                }
+            }
+        }
+    } else {
+        let _ = store.delete_component_version_row(&entry.component, &entry.version);
+        VerifyRepairOutcome {
+            component: entry.component.clone(),
+            version: Some(entry.version.clone()),
+            intact: true,
+            repaired: false,
+            error_code: None,
+            message: "Bundled model passed full SHA-256 verification".to_string(),
+            capability_report: None,
+        }
+    }
+}
+
+/// Verifies all bundled seed components and models once per `(build_id, install_path_sha256)`,
+/// running supervised capability verification on binaries and caching pass results in SQLite.
+pub async fn ensure_bundled_components_verified(
+    ws_root: &Path,
+    store: &LocalStore,
+    bundled_root: &Path,
+    bundled_manifest: &BundledComponentsManifest,
+) -> Vec<VerifyRepairOutcome> {
+    ensure_bundled_components_verified_with_options(
+        ws_root,
+        store,
+        bundled_root,
+        bundled_manifest,
+        None::<DefaultCapCheckHook>,
+    )
+    .await
+}
+
+pub async fn ensure_bundled_components_verified_with_options<F, Fut>(
+    ws_root: &Path,
+    store: &LocalStore,
+    bundled_root: &Path,
+    bundled_manifest: &BundledComponentsManifest,
+    cap_checker: Option<F>,
+) -> Vec<VerifyRepairOutcome>
+where
+    F: Fn(String, PathBuf, String) -> Fut + Copy,
+    Fut: std::future::Future<Output = Result<CapabilityReport, CapabilityError>>,
+{
+    let install_hash = bundled_manifest::hash_install_path(bundled_root);
+    let mut outcomes = Vec::new();
+
+    for entry in &bundled_manifest.components {
+        // Quick-check verify cache + capability cache hit skips process spawning on subsequent starts.
+        let quick_ok = {
+            let v_cache = bundled_manifest::load_verify_cache(store, &entry.component);
+            bundled_manifest::verify_bundled_entry(
+                bundled_root,
+                entry,
+                false,
+                v_cache.as_ref(),
+                &bundled_manifest.build_id,
+                &install_hash,
+            )
+            .ok()
+        };
+
+        let cap_cached_ok = if entry.kind == "bin" {
+            bundled_manifest::load_cap_cache(store, &entry.component).filter(|c| {
+                c.build_id == bundled_manifest.build_id
+                    && c.install_path_sha256 == install_hash
+                    && c.version == entry.version
+                    && c.capability_report.status == CapabilityStatus::Pass
+            })
+        } else {
+            None
+        };
+
+        let not_quarantined = !store
+            .get_component_version(&entry.component, &entry.version)
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.status == "quarantined");
+
+        if not_quarantined {
+            if let Some((did_full, stamps)) = quick_ok {
+                if did_full {
+                    bundled_manifest::save_verify_cache(
+                        store,
+                        &entry.component,
+                        &BundledVerifyCacheRecord {
+                            build_id: bundled_manifest.build_id.clone(),
+                            install_path_sha256: install_hash.clone(),
+                            version: entry.version.clone(),
+                            file_stamps: stamps,
+                            verified_at_secs: unix_now_secs(),
+                        },
+                    );
+                }
+                if entry.kind == "model" {
+                    outcomes.push(VerifyRepairOutcome {
+                        component: entry.component.clone(),
+                        version: Some(entry.version.clone()),
+                        intact: true,
+                        repaired: false,
+                        error_code: None,
+                        message: "Bundled model verified".to_string(),
+                        capability_report: None,
+                    });
+                    continue;
+                }
+                if let Some(ref c) = cap_cached_ok {
+                    outcomes.push(VerifyRepairOutcome {
+                        component: entry.component.clone(),
+                        version: Some(entry.version.clone()),
+                        intact: true,
+                        repaired: false,
+                        error_code: None,
+                        message: "Bundled component cached verification valid".to_string(),
+                        capability_report: Some(CapabilityReportView::from(&c.capability_report)),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        let res = verify_bundled_entry_full(
+            ws_root,
+            store,
+            bundled_root,
+            bundled_manifest,
+            entry,
+            cap_checker,
+        )
+        .await;
+        outcomes.push(res);
+    }
+
+    outcomes
+}
+
+/// Offline-first component Repair:
+/// 1) Verifies the bundled seed (`resources/`) with full SHA-256 + strict capability check and restores
+///    activation offline (cleaning any corrupted downloaded override).
+/// 2) Falls back to downloading/installing from `manifest_fallback` **only** if no bundled seed exists
+///    for `component` or the bundled seed itself is broken/missing.
+#[allow(clippy::too_many_arguments)]
+pub async fn repair_component_offline_first<F>(
+    ws_root: &Path,
+    store: &LocalStore,
+    in_use: &InUseRegistry,
+    component: &str,
+    bundled_root: Option<&Path>,
+    bundled_manifest: &BundledComponentsManifest,
+    manifest_fallback: Option<(u64, &ComponentManifestEntry)>,
+    on_progress: F,
+    cancel_token: Option<&CancellationToken>,
+) -> Result<VerifyRepairOutcome, InstallError>
+where
+    F: Fn(DownloadProgress) + Send + Sync + 'static,
+{
+    repair_component_offline_first_with_options(
+        ws_root,
+        store,
+        in_use,
+        component,
+        bundled_root,
+        bundled_manifest,
+        manifest_fallback,
+        on_progress,
+        cancel_token,
+        None::<DefaultCapCheckHook>,
+    )
+    .await
+}
+
+/// Inner offline-first Repair supporting an injectable capability check hook for deterministic tests.
+#[allow(clippy::too_many_arguments)]
+pub async fn repair_component_offline_first_with_options<F, C, CFut>(
+    ws_root: &Path,
+    store: &LocalStore,
+    in_use: &InUseRegistry,
+    component: &str,
+    bundled_root: Option<&Path>,
+    bundled_manifest: &BundledComponentsManifest,
+    manifest_fallback: Option<(u64, &ComponentManifestEntry)>,
+    on_progress: F,
+    cancel_token: Option<&CancellationToken>,
+    cap_checker: Option<C>,
+) -> Result<VerifyRepairOutcome, InstallError>
+where
+    F: Fn(DownloadProgress) + Send + Sync + 'static,
+    C: FnOnce(String, PathBuf, String) -> CFut,
+    CFut: std::future::Future<Output = Result<CapabilityReport, CapabilityError>>,
+{
+    if let (Some(res_base), Some(b_entry)) = (
+        bundled_root,
+        bundled_manifest
+            .components
+            .iter()
+            .find(|c| c.component == component),
+    ) {
+        let seed_outcome = verify_bundled_entry_full(
+            ws_root,
+            store,
+            res_base,
+            bundled_manifest,
+            b_entry,
+            cap_checker,
+        )
+        .await;
+        if seed_outcome.intact {
+            // Deactivate and clean any broken downloaded version so bundled seed becomes active offline.
+            let _ = store.deactivate_downloaded_component(component);
+            if let Ok(rows) = store.list_component_versions(component) {
+                for r in rows {
+                    if r.source != "bundled" {
+                        let _ = store.delete_component_version_row(component, &r.version);
+                        if r.kind == "bin" {
+                            let dir =
+                                ws_root.join(Path::new(&r.install_rel_path.replace('/', "\\")));
+                            if dir.exists() {
+                                let _ = remove_dir_with_deferred_fallback(&dir, store);
+                            }
+                        } else {
+                            let mfile = ws_root.join("models").join(&r.component);
+                            let _ = fs::remove_file(&mfile);
+                            let _ = fs::remove_file(model_receipt_path(
+                                &ws_root.join("models"),
+                                &r.component,
+                            ));
+                        }
+                    }
+                }
+            }
+            return Ok(VerifyRepairOutcome {
+                component: component.to_string(),
+                version: seed_outcome.version,
+                intact: true,
+                repaired: true,
+                error_code: None,
+                message: "Komponen dipulihkan dan diverifikasi dari paket bawaan (offline)."
+                    .to_string(),
+                capability_report: seed_outcome.capability_report,
+            });
+        }
+        tracing::warn!(
+            "Bundled seed for '{}' is damaged or failed capability verification ({}); falling back to manifest download if available",
+            component,
+            seed_outcome.message
+        );
+    }
+
+    let (seq, entry) = manifest_fallback.ok_or_else(|| InstallError::ComponentMissing {
+        component: component.to_string(),
+        detail: format!(
+            "Paket bawaan '{}' rusak atau hilang dan daftar pembaruan offline tidak tersedia.",
+            component
+        ),
+    })?;
+
+    repair_component_from_manifest(
+        ws_root,
+        store,
+        in_use,
+        entry,
+        seq,
+        on_progress,
+        cancel_token,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -2507,5 +3066,231 @@ mod tests {
             Some("E_COMPONENT_MISSING")
         );
         assert!(retry_missing.message.to_lowercase().contains("antivirus"));
+    }
+
+    #[tokio::test]
+    async fn test_bundled_first_launch_caches_verification_gc_immunity_and_rollback() {
+        let (tmp, ws, store, in_use) = setup_ws();
+        let res_dir = tmp.path().join("bundled_install_dir");
+        fs::create_dir_all(res_dir.join("resources/components/qjs/v0.18.0")).unwrap();
+        fs::create_dir_all(res_dir.join("resources/models")).unwrap();
+        fs::write(
+            res_dir.join("resources/components/qjs/v0.18.0/qjs.exe"),
+            b"bundled-qjs-bin",
+        )
+        .unwrap();
+        fs::write(
+            res_dir.join("resources/models/ggml-small-q5_1.bin"),
+            b"bundled-whisper-model",
+        )
+        .unwrap();
+
+        let bmanifest = bundled_manifest::scan_bundled_resources_tree(
+            &res_dir.join("resources"),
+            "build-m19-cache",
+            &["qjs".to_string(), "ggml-small-q5_1.bin".to_string()],
+        )
+        .unwrap();
+
+        // 1. First launch verifies full SHA-256 + capability probe and writes SQLite caches
+        let out1 = ensure_bundled_components_verified_with_options(
+            &ws,
+            &store,
+            &res_dir,
+            &bmanifest,
+            Some(always_pass_checker),
+        )
+        .await;
+        assert_eq!(out1.len(), 2);
+        assert!(out1.iter().all(|o| o.intact));
+        assert!(bundled_manifest::load_verify_cache(&store, "qjs").is_some());
+        assert!(bundled_manifest::load_cap_cache(&store, "qjs").is_some());
+        assert!(bundled_manifest::load_verify_cache(&store, "ggml-small-q5_1.bin").is_some());
+
+        // 2. Second launch uses cached verification/capability pass even without re-probing binary
+        let out2 = ensure_bundled_components_verified_with_options(
+            &ws,
+            &store,
+            &res_dir,
+            &bmanifest,
+            Some(always_fail_gpl_checker),
+        )
+        .await;
+        assert!(out2.iter().all(|o| o.intact));
+
+        // 3. Side-by-side update installed into DataRoot, GC never touches bundled seed
+        let (dl_entry, dl_zip) = make_zip_manifest_entry(
+            tmp.path(),
+            "qjs",
+            "v0.19.0",
+            "qjs.exe",
+            b"updated-downloaded-qjs",
+        );
+        install_verified_artifact_with_options(
+            &ws,
+            &store,
+            &in_use,
+            &dl_entry,
+            2,
+            &dl_zip,
+            &ArchiveLimits::default(),
+            None,
+            Some(always_pass_checker),
+        )
+        .await
+        .unwrap();
+
+        let _ = gc_component_versions(&ws, &store, "qjs", 1, &in_use).unwrap();
+        assert!(res_dir
+            .join("resources/components/qjs/v0.18.0/qjs.exe")
+            .is_file());
+
+        // 4. Rollback explicitly to bundled seed restores bundled as active tier
+        let rolled = rollback_component_with_bundled(
+            &ws,
+            &store,
+            "qjs",
+            Some("bundled"),
+            Some(&res_dir),
+            &bmanifest,
+        )
+        .unwrap();
+        assert_eq!(rolled, "v0.18.0");
+        assert!(store.get_current_component("qjs").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_bundled_tamper_quarantines_and_offline_repair_recovers_or_falls_back() {
+        let (tmp, ws, store, in_use) = setup_ws();
+        let res_dir = tmp.path().join("bundled_tamper_dir");
+        let bundled_exe = res_dir.join("resources/components/qjs/v0.18.0/qjs.exe");
+        fs::create_dir_all(bundled_exe.parent().unwrap()).unwrap();
+        fs::write(&bundled_exe, b"bundled-qjs-original").unwrap();
+
+        let bmanifest = bundled_manifest::scan_bundled_resources_tree(
+            &res_dir.join("resources"),
+            "build-m19-tamper",
+            &["qjs".to_string()],
+        )
+        .unwrap();
+
+        // Install a downloaded version and corrupt it -> offline Repair restores bundled cleanly with 0 network
+        let (dl_entry, dl_zip) =
+            make_zip_manifest_entry(tmp.path(), "qjs", "v0.19.0", "qjs.exe", b"dl-qjs-bad");
+        install_verified_artifact_with_options(
+            &ws,
+            &store,
+            &in_use,
+            &dl_entry,
+            2,
+            &dl_zip,
+            &ArchiveLimits::default(),
+            None,
+            Some(always_pass_checker),
+        )
+        .await
+        .unwrap();
+        fs::remove_file(ws.join("bin/qjs/v0.19.0/qjs.exe")).unwrap();
+
+        let repaired_offline = repair_component_offline_first_with_options(
+            &ws,
+            &store,
+            &in_use,
+            "qjs",
+            Some(&res_dir),
+            &bmanifest,
+            None,
+            |_| {},
+            None,
+            Some(always_pass_checker),
+        )
+        .await
+        .unwrap();
+        assert!(repaired_offline.intact);
+        assert!(repaired_offline.repaired);
+        assert_eq!(repaired_offline.version.as_deref(), Some("v0.18.0"));
+        assert!(store.get_current_component("qjs").unwrap().is_none());
+
+        // Now tamper 1 byte in bundled seed -> quarantined on verification & offline-only repair fails cleanly
+        fs::write(&bundled_exe, b"bundled-qjs-TAMPERED").unwrap();
+        let verify_tampered = ensure_bundled_components_verified_with_options(
+            &ws,
+            &store,
+            &res_dir,
+            &bmanifest,
+            Some(always_pass_checker),
+        )
+        .await;
+        assert_eq!(verify_tampered.len(), 1);
+        assert!(!verify_tampered[0].intact);
+        assert_eq!(
+            verify_tampered[0].error_code.as_deref(),
+            Some("E_COMPONENT_MISSING")
+        );
+
+        let err = repair_component_offline_first_with_options(
+            &ws,
+            &store,
+            &in_use,
+            "qjs",
+            Some(&res_dir),
+            &bmanifest,
+            None,
+            |_| {},
+            None,
+            Some(always_pass_checker),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.error_code(), "E_COMPONENT_MISSING");
+
+        // When manifest fallback is supplied over HTTP (debug builds), fallback downloads & installs cleanly
+        #[cfg(debug_assertions)]
+        {
+            use std::io::Read as _;
+            let (fb_entry_base, fb_zip_path) =
+                make_zip_manifest_entry(tmp.path(), "qjs", "v0.19.1", "qjs.exe", b"fallback-clean");
+            let zip_bytes = fs::read(&fb_zip_path).unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut req_buf = [0u8; 1024];
+                    let _ = stream.read(&mut req_buf);
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        zip_bytes.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&zip_bytes);
+                }
+            });
+            let mut fb_entry = fb_entry_base;
+            fb_entry.url = format!("http://127.0.0.1:{}/qjs.zip", port);
+            // Seed corrupted seed file again + run download fallback (note production cap check won't pass dummy exe,
+            // so we assert fallback reached HTTP fetch + extracted + ran capability probe)
+            let fb_res = repair_component_offline_first_with_options(
+                &ws,
+                &store,
+                &in_use,
+                "qjs",
+                Some(&res_dir),
+                &bmanifest,
+                Some((5, &fb_entry)),
+                |_| {},
+                None,
+                None::<DefaultCapCheckHook>,
+            )
+            .await;
+            let _ = handle.join();
+            // Dummy exe triggers capability check failure after HTTP download+SHA256+extract succeeded
+            match fb_res {
+                Err(InstallError::CapabilityFailed { .. }) => {}
+                other => panic!(
+                    "expected fallback HTTP download+extract to reach capability check, got {:?}",
+                    other
+                ),
+            }
+        }
     }
 }

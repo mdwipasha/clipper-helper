@@ -100,7 +100,9 @@ function buildReadyOverview(): ComponentsOverview {
         kind: name.startsWith('ggml-') ? 'model' : 'bin',
         current_version: '1.0.0',
         previous_version: null,
-        active_source: 'managed',
+        bundled_version: '1.0.0',
+        can_rollback_to_bundled: false,
+        active_source: 'bundled',
         active_path: `bin/${name}`,
         versions: [],
         missing_advice: null,
@@ -130,6 +132,7 @@ function buildReadyOverview(): ComponentsOverview {
       consecutive_slow_runs: 0,
       options: [],
     },
+    auto_update_check_enabled: false,
   };
 }
 

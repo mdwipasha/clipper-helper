@@ -19,6 +19,7 @@ use tauri::Manager;
 use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
+use crate::bundled_manifest;
 use crate::capabilities::CapabilityReportView;
 use crate::composition::{
     fps_to_rational, parse_and_validate_composition_for_save, write_project_composition_file,
@@ -248,6 +249,7 @@ pub struct ComponentsOverview {
     pub manifest_url_config: ManifestUrlConfig,
     pub disk_space: DiskSpaceStatus,
     pub speech_model: SpeechModelState,
+    pub auto_update_check_enabled: bool,
 }
 
 #[derive(Serialize, Deserialize, Type, tauri_specta::Event, Debug, Clone)]
@@ -457,7 +459,6 @@ fn required_component_list(speech_state: &SpeechModelState) -> Vec<String> {
         "qjs".to_string(),
         "ffmpeg".to_string(),
         "whisper-cli".to_string(),
-        "ggml-silero-v6.2.0.bin".to_string(),
         speech_state.active_model.manifest_component().to_string(),
     ]
 }
@@ -468,31 +469,38 @@ pub fn compute_preinstall_required_bytes(total_payload_bytes: u64) -> u64 {
     scaled.saturating_add(REQUIRED_DISK_MIN_BUFFER_BYTES)
 }
 
+fn component_satisfied_in_snapshot(
+    diagnostics: &ComponentDiagnosticsSnapshot,
+    component: &str,
+) -> bool {
+    diagnostics.components.iter().any(|c| {
+        c.component == component
+            && c.current_version.is_some()
+            && matches!(
+                c.active_source.as_str(),
+                "bundled" | "downloaded" | "custom"
+            )
+    })
+}
+
 fn compute_disk_status(
     ws_root: &Path,
     manifest_opt: Option<&ComponentManifest>,
-    store: &LocalStore,
+    diagnostics: &ComponentDiagnosticsSnapshot,
     required_names: &[String],
 ) -> DiskSpaceStatus {
     let pending_bytes: u64 = if let Some(m) = manifest_opt {
         m.components
             .iter()
             .filter(|c| required_names.contains(&c.component))
-            .filter(|c| {
-                !store
-                    .get_component_version(&c.component, &c.version)
-                    .ok()
-                    .flatten()
-                    .filter(|r| r.status == "installed" && r.is_current)
-                    .is_some_and(|r| installer::quick_verify_row(ws_root, &r).is_ok())
-            })
+            .filter(|c| !component_satisfied_in_snapshot(diagnostics, &c.component))
             .map(|c| c.size_bytes)
             .sum()
     } else {
         0
     };
 
-    let required_bytes = if pending_bytes > 0 || manifest_opt.is_some() {
+    let required_bytes = if pending_bytes > 0 {
         compute_preinstall_required_bytes(pending_bytes)
     } else {
         REQUIRED_DISK_MIN_BUFFER_BYTES
@@ -625,10 +633,12 @@ pub fn get_components_overview(
         .try_state::<ManifestCacheState>()
         .and_then(|c| c.0.lock().ok().and_then(|g| g.clone()));
 
-    let disk_space = compute_disk_status(&ws_root, cached_manifest.as_ref(), &store, &required);
+    let disk_space =
+        compute_disk_status(&ws_root, cached_manifest.as_ref(), &diagnostics, &required);
     let manifest_overview = cached_manifest
         .as_ref()
         .map(|m| manifest_overview_from_manifest(&ws_root, &store, m));
+    let auto_update_check_enabled = bundled_manifest::auto_component_update_check_enabled(&store);
 
     Ok(ComponentsOverview {
         diagnostics,
@@ -637,6 +647,7 @@ pub fn get_components_overview(
         manifest_url_config: resolve_manifest_urls(override_manifest_url.as_deref()),
         disk_space,
         speech_model,
+        auto_update_check_enabled,
     })
 }
 
@@ -970,18 +981,20 @@ pub async fn install_all_required_components(
             AppCommandError::simple("E_NET_OFFLINE", msg.clone(), msg)
         })?;
 
+    let resolver = ComponentResolver::new(ws_root.clone(), store.clone(), in_use.clone());
+    let diagnostics = resolver.diagnostics_snapshot().map_err(|e| {
+        let code = e.error_code();
+        let redacted = security::redact_sensitive_text(&e.to_string());
+        record_error(&store, code, "install_all", &redacted, "");
+        AppCommandError::simple(code, e.to_string(), redacted)
+    })?;
+
     let mut pending_entries: Vec<manifest::ComponentManifestEntry> = Vec::new();
     let mut skipped_count = 0u32;
 
     for req_name in &required {
         if let Some(entry) = cache.components.iter().find(|c| &c.component == req_name) {
-            let already_ok = store
-                .get_component_version(&entry.component, &entry.version)
-                .ok()
-                .flatten()
-                .filter(|r| r.status == "installed" && r.is_current)
-                .is_some_and(|r| installer::quick_verify_row(&ws_root, &r).is_ok());
-            if already_ok {
+            if component_satisfied_in_snapshot(&diagnostics, req_name) {
                 skipped_count = skipped_count.saturating_add(1);
             } else {
                 pending_entries.push(entry.clone());
@@ -1027,7 +1040,8 @@ pub async fn install_all_required_components(
     })
 }
 
-/// Repairs a missing or quarantined component by re-downloading & verifying from the manifest.
+/// Repairs a missing or quarantined component, preferring the offline bundled seed before falling back
+/// to re-downloading from the cached signed manifest.
 #[tauri::command]
 #[specta::specta]
 pub async fn repair_component(
@@ -1036,7 +1050,48 @@ pub async fn repair_component(
     version: Option<String>,
 ) -> Result<VerifyRepairOutcome, AppCommandError> {
     let (ws_root, store, in_use) = deps_from_app(&app)?;
-    let (seq, entry) = get_cached_manifest_entry(&app, &store, &component, version.as_deref())?;
+    let bundled_root = bundled_manifest::resolve_process_resource_base_dir();
+    let bundled_manifest = bundled_manifest::embedded_bundled_manifest();
+
+    // Step 1: Attempt offline repair strictly from bundled seed first (works with 0 network & no manifest cache).
+    let offline_res = installer::repair_component_offline_first(
+        &ws_root,
+        &store,
+        &in_use,
+        &component,
+        bundled_root.as_deref(),
+        bundled_manifest,
+        None,
+        |_| {},
+        None,
+    )
+    .await;
+
+    if let Ok(outcome) = offline_res {
+        return Ok(outcome);
+    }
+
+    // Step 2: Bundled seed is missing or damaged; fall back to cached manifest download only if loaded.
+    let (seq, entry) = get_cached_manifest_entry(&app, &store, &component, version.as_deref())
+        .map_err(|manifest_err| {
+            let err_msg = format!(
+                "Paket bawaan '{}' tidak tersedia atau rusak dan manifest online belum dimuat.",
+                component
+            );
+            record_error(
+                &store,
+                "E_COMPONENT_MISSING",
+                "repair",
+                &format!("{} ({})", err_msg, manifest_err.code),
+                "",
+            );
+            AppCommandError::with_message_key(
+                "E_COMPONENT_MISSING",
+                "errors.component_missing_repair",
+                err_msg.clone(),
+                err_msg,
+            )
+        })?;
     enforce_preinstall_disk_space(&ws_root, &store, std::slice::from_ref(&entry))?;
 
     let app_progress = app.clone();
@@ -1075,6 +1130,33 @@ pub async fn repair_component(
         let msg_key = e.message_key();
         let redacted = security::redact_sensitive_text(&e.to_string());
         record_error_with_key(&store, code, &msg_key, "repair", &redacted, "");
+        AppCommandError::with_message_key(code, msg_key, redacted.clone(), redacted)
+    })
+}
+
+/// Switches a downloaded component back to its bundled seed tier inside `<install_dir>/resources`.
+#[tauri::command]
+#[specta::specta]
+pub fn rollback_component_to_bundled(
+    app: tauri::AppHandle,
+    component: String,
+) -> Result<String, AppCommandError> {
+    let (ws_root, store, _) = deps_from_app(&app)?;
+    let bundled_root = bundled_manifest::resolve_process_resource_base_dir();
+    let bundled_manifest = bundled_manifest::embedded_bundled_manifest();
+    installer::rollback_component_with_bundled(
+        &ws_root,
+        &store,
+        &component,
+        Some("bundled"),
+        bundled_root.as_deref(),
+        bundled_manifest,
+    )
+    .map_err(|e| {
+        let code = e.error_code();
+        let msg_key = e.message_key();
+        let redacted = security::redact_sensitive_text(&e.to_string());
+        record_error_with_key(&store, code, &msg_key, "rollback_to_bundled", &redacted, "");
         AppCommandError::with_message_key(code, msg_key, redacted.clone(), redacted)
     })
 }
@@ -1242,13 +1324,31 @@ pub fn update_settings(
 
 fn load_bundled_third_party_notices(app: &tauri::AppHandle) -> String {
     use tauri::Manager;
-    if let Ok(path) = app.path().resolve(
+    for rel in [
+        "licenses/THIRD_PARTY_NOTICES.md",
+        "resources/licenses/THIRD_PARTY_NOTICES.md",
         "resources/notices/THIRD_PARTY_NOTICES.md",
-        tauri::path::BaseDirectory::Resource,
-    ) {
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if !content.trim().is_empty() {
-                return content;
+    ] {
+        if let Ok(path) = app
+            .path()
+            .resolve(rel, tauri::path::BaseDirectory::Resource)
+        {
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                if !content.trim().is_empty() {
+                    return content;
+                }
+            }
+        }
+    }
+    if let Some(base) = bundled_manifest::resolve_process_resource_base_dir() {
+        for rel in [
+            "licenses/THIRD_PARTY_NOTICES.md",
+            "resources/licenses/THIRD_PARTY_NOTICES.md",
+        ] {
+            if let Ok(content) = std::fs::read_to_string(base.join(rel)) {
+                if !content.trim().is_empty() {
+                    return content;
+                }
             }
         }
     }
@@ -1325,9 +1425,10 @@ fn build_about_info_inner(
         .unwrap_or("https://github.com/mdwipasha/clipper-helper-releases");
 
     let ffmpeg_source_info = format!(
-        "ClipperHelper mengunduh build shared FFmpeg berlisensi LGPLv3 (BtbN FFmpeg-Builds, tanpa komponen GPL/nonfree) \
-dan menayangkan mirror biner beserta arsip kode sumber serta teks lisensi di {}. \
-Sesuai hak modifikasi LGPLv3 §6, Anda dapat menguji atau mengganti biner FFmpeg melalui variabel lingkungan CLIPPER_FFMPEG_PATH.",
+        "ClipperHelper menyertakan build shared FFmpeg berlisensi LGPLv3 (BtbN FFmpeg-Builds, tanpa komponen GPL/nonfree) \
+beserta teks lisensi, informasi build, dan penawaran kode sumber di folder licenses/ di samping berkas aplikasi, \
+serta menayangkan mirror arsip kode sumber dan biner di {}. \
+Sesuai hak modifikasi LGPLv3 §6, Anda dapat menguji atau mengganti biner FFmpeg melalui variabel lingkungan CLIPPER_FFMPEG_PATH (prioritas tertinggi).",
         manifest_origin
     );
 

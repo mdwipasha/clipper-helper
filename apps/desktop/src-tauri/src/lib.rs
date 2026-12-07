@@ -74,6 +74,7 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::install_component,
             commands::install_all_required_components,
             commands::repair_component,
+            commands::rollback_component_to_bundled,
             commands::retry_quarantined_component,
             commands::verify_component,
             commands::select_custom_data_root,
@@ -157,6 +158,7 @@ pub fn export_typescript_bindings() -> Result<(), String> {
             commands::install_component,
             commands::install_all_required_components,
             commands::repair_component,
+            commands::rollback_component_to_bundled,
             commands::retry_quarantined_component,
             commands::verify_component,
             commands::select_custom_data_root,
@@ -260,6 +262,7 @@ pub fn create_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::install_component,
             commands::install_all_required_components,
             commands::repair_component,
+            commands::rollback_component_to_bundled,
             commands::retry_quarantined_component,
             commands::verify_component,
             commands::select_custom_data_root,
@@ -467,6 +470,10 @@ pub fn run() {
             app.manage(jobs::JobCoordinator::default());
             app.manage(download::ProbeHandleCache::default());
 
+            if let Ok(res_dir) = app.path().resource_dir() {
+                bundled_manifest::register_process_resource_base_dir(res_dir);
+            }
+
             if let Err(err) = initialize_workspace_into_app(app.handle()) {
                 tracing::error!("Workspace initialization failed: {}", err);
                 let (unreachable, unreachable_path) = match &err {
@@ -488,6 +495,28 @@ pub fn run() {
                         unreachable_root_redacted: unreachable_path,
                     },
                 )));
+            } else if let (Some(ws), Some(store), Some(res_base)) = (
+                app.try_state::<WorkspaceState>(),
+                app.try_state::<store::LocalStore>(),
+                bundled_manifest::resolve_process_resource_base_dir(),
+            ) {
+                let embedded = bundled_manifest::embedded_bundled_manifest();
+                if !embedded.components.is_empty() {
+                    let outcomes = tauri::async_runtime::block_on(
+                        installer::ensure_bundled_components_verified(
+                            &ws.root, &store, &res_base, embedded,
+                        ),
+                    );
+                    for out in outcomes {
+                        if !out.intact {
+                            tracing::warn!(
+                                "Bundled startup verification issue for '{}': {}",
+                                out.component,
+                                out.message
+                            );
+                        }
+                    }
+                }
             }
 
             Ok(())
