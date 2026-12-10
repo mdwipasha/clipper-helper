@@ -2708,7 +2708,7 @@ mod tests {
             .tempdir_in(&tmp_parent)
             .unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let _ = setup_whisper_and_model_fixtures(&ws, &store, "ggml-small-q5_1.bin");
 
@@ -2950,7 +2950,7 @@ mod tests {
             .tempdir_in(&tmp_parent)
             .unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         store
             .set_setting(
                 SETTING_APP_CONFIG_CAPTION_BLOCKLIST,
@@ -3063,8 +3063,8 @@ mod tests {
                 ev_c.lock().unwrap().push(p);
             }),
             extra_sidecar_env: vec![
-                ("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "success".into()),
-                ("CLIPPER_FAKE_WAV_TAG".into(), "same-clip".into()),
+                ("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_WAV_TAG".into(), "same-clip".into()),
             ],
             stall_timeout_override: None,
         })
@@ -3107,10 +3107,10 @@ mod tests {
             event_sink: Arc::new(|_| {}),
             extra_sidecar_env: vec![
                 (
-                    "CLIPPER_FAKE_WHISPER_SCENARIO".into(),
+                    "KLYPWISE_FAKE_WHISPER_SCENARIO".into(),
                     "fail_if_called".into(),
                 ),
-                ("CLIPPER_FAKE_WAV_TAG".into(), "same-clip".into()),
+                ("KLYPWISE_FAKE_WAV_TAG".into(), "same-clip".into()),
             ],
             stall_timeout_override: None,
         })
@@ -3168,7 +3168,7 @@ mod tests {
             device_profile: dev_prof.clone(),
             cancel_token: tok_oom,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "oom".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "oom".into())],
             stall_timeout_override: None,
         })
         .await
@@ -3194,7 +3194,7 @@ mod tests {
             device_profile: dev_prof.clone(),
             cancel_token: tok_bad,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "malformed".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "malformed".into())],
             stall_timeout_override: None,
         })
         .await
@@ -3220,7 +3220,7 @@ mod tests {
             device_profile: dev_prof.clone(),
             cancel_token: tok_stall,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "stall".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "stall".into())],
             stall_timeout_override: Some(Duration::from_millis(120)),
         })
         .await
@@ -3252,7 +3252,7 @@ mod tests {
             device_profile: dev_prof.clone(),
             cancel_token: tok_can,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "cancel".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "cancel".into())],
             stall_timeout_override: None,
         })
         .await
@@ -3305,14 +3305,14 @@ mod tests {
             repo_root.join("spikes/s3-speech/bin/whisper-bin-x64/Release/whisper-cli.exe");
         let model_file = repo_root.join("spikes/s3-speech/models/ggml-small-q5_1.bin");
         let ffmpeg_dir = PathBuf::from(
-            std::env::var("CLIPPER_LIVE_FFMPEG_DIR").unwrap_or_else(|_| {
+            std::env::var("KLYPWISE_LIVE_FFMPEG_DIR").unwrap_or_else(|_| {
                 repo_root
                     .join("spikes/s5-ffmpeg/bin/ffmpeg-release-shared/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0/bin")
                     .to_string_lossy()
                     .to_string()
             }),
         );
-        let sample_mp4 = std::env::var("CLIPPER_LIVE_SAMPLE_MP4")
+        let sample_mp4 = std::env::var("KLYPWISE_LIVE_SAMPLE_MP4")
             .map(PathBuf::from)
             .unwrap_or_else(|_| repo_root.join("spikes/s3-speech/downloads/gaming_live.mp4"));
 
@@ -3330,7 +3330,7 @@ mod tests {
             .tempdir_in(&tmp_parent)
             .unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
 
         // Install real whisper-cli.exe into workspace bin/whisper-cli/v1.9.5/
         let w_bytes = std::fs::read(&whisper_exe).unwrap();

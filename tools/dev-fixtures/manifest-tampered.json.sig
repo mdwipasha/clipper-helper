@@ -1,4 +1,4 @@
 {
-  "kid": "clipper-manifest-dev",
+  "kid": "klypwise-manifest-dev",
   "signature": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 }

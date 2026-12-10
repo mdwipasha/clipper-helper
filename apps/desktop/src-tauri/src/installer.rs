@@ -2443,7 +2443,7 @@ mod tests {
     fn setup_ws() -> (TempDir, PathBuf, LocalStore, InUseRegistry) {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         (tmp, ws, store, InUseRegistry::new())
     }
 
@@ -2501,7 +2501,7 @@ mod tests {
             component: component.to_string(),
             version: version.to_string(),
             platform: "windows-x86_64".to_string(),
-            url: "https://cdn.clipperhelper.com/pkg.zip".to_string(),
+            url: "https://cdn.klypwise.com/pkg.zip".to_string(),
             mirrors: vec![],
             size_bytes: zip_bytes.len() as u64,
             sha256: sha256_bytes(&zip_bytes),
@@ -2918,11 +2918,11 @@ mod tests {
 
         // Corrupt SQLite DB file directly on disk and reopen
         drop(store);
-        fs::write(ws.join("clipper.db"), b"corrupt database bytes!").unwrap();
-        let rec_err = LocalStore::open(&ws.join("clipper.db")).err().unwrap();
+        fs::write(ws.join("klypwise.db"), b"corrupt database bytes!").unwrap();
+        let rec_err = LocalStore::open(&ws.join("klypwise.db")).err().unwrap();
         assert!(matches!(rec_err, StoreError::CorruptRecovered(_)));
 
-        let fresh_store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let fresh_store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let rec = reconcile_startup(&ws, &fresh_store).unwrap();
         assert!(rec.rebuilt_from_receipts);
         let cur = fresh_store
@@ -2983,7 +2983,7 @@ mod tests {
             component: "ggml-tiny.bin".into(),
             version: "1.0.0".into(),
             platform: "windows-x86_64".into(),
-            url: "https://cdn.clipperhelper.com/ggml-tiny.bin".into(),
+            url: "https://cdn.klypwise.com/ggml-tiny.bin".into(),
             mirrors: vec![],
             size_bytes: model_bytes.len() as u64,
             sha256: sha256_bytes(&model_bytes),

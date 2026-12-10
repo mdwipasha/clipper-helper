@@ -955,7 +955,7 @@ mod tests {
 
     fn fake_spec(bin: &Path, args: impl IntoIterator<Item = impl Into<String>>) -> SidecarSpec {
         let ws_root =
-            std::env::temp_dir().join(format!("clipper-sidecar-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("klypwise-sidecar-test-{}", std::process::id()));
         create_component_spec("fake-sidecar", bin, args, &ws_root).expect("fake_sidecar SidecarEnv")
     }
 

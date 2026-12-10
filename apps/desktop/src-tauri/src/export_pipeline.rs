@@ -1916,7 +1916,7 @@ mod tests {
 
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
 
         let parsed =
@@ -2023,7 +2023,7 @@ mod tests {
 
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), Default::default());
         let ffprobe = resolver
@@ -2041,8 +2041,8 @@ mod tests {
             true,
             &ws,
             &[
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
             ],
             &cancel,
         )
@@ -2066,10 +2066,10 @@ mod tests {
                 &ws,
                 &[
                     (
-                        "CLIPPER_FAKE_FFPROBE_SCENARIO".into(),
+                        "KLYPWISE_FAKE_FFPROBE_SCENARIO".into(),
                         (*bad_scenario).into(),
                     ),
-                    ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                    ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
                 ],
                 &cancel,
             )
@@ -2107,9 +2107,9 @@ mod tests {
                 ev_sink.lock().unwrap().push(ev);
             }),
             extra_sidecar_env: vec![
-                ("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "success".into()),
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                ("KLYPWISE_FAKE_EXPORT_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
             ],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
@@ -2249,15 +2249,15 @@ mod tests {
             }),
             extra_sidecar_env: vec![
                 (
-                    "CLIPPER_FAKE_EXPORT_SCENARIO".into(),
+                    "KLYPWISE_FAKE_EXPORT_SCENARIO".into(),
                     "fail_at_2s_then_succeed".into(),
                 ),
                 (
-                    "CLIPPER_FAKE_FAIL_ENCODER".into(),
+                    "KLYPWISE_FAKE_FAIL_ENCODER".into(),
                     "h264_nvenc,h264_qsv,h264_amf".into(),
                 ),
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
             ],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
@@ -2302,7 +2302,7 @@ mod tests {
             free_space_override: Some(10 * 1024 * 1024 * 1024),
             cancel_token: token,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "fail_at_10s".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_EXPORT_SCENARIO".into(), "fail_at_10s".into())],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
         })
@@ -2338,7 +2338,7 @@ mod tests {
             free_space_override: Some(10 * 1024 * 1024 * 1024),
             cancel_token: token,
             event_sink: Arc::new(|_| {}),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "all_fail".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_EXPORT_SCENARIO".into(), "all_fail".into())],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
         })
@@ -2383,7 +2383,7 @@ mod tests {
             event_sink: Arc::new(move |ev| {
                 ev_sink.lock().unwrap().push(ev);
             }),
-            extra_sidecar_env: vec![("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "stall".into())],
+            extra_sidecar_env: vec![("KLYPWISE_FAKE_EXPORT_SCENARIO".into(), "stall".into())],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
         })
@@ -2442,9 +2442,9 @@ mod tests {
             cancel_token: retry_token,
             event_sink: Arc::new(|_| {}),
             extra_sidecar_env: vec![
-                ("CLIPPER_FAKE_EXPORT_SCENARIO".into(), "success".into()),
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
+                ("KLYPWISE_FAKE_EXPORT_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "export_ok".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "15.0".into()),
             ],
             ticket_provider: Box::new(FakeTicketProvider),
             source_has_audio: true,
@@ -2456,12 +2456,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Local-only live FFmpeg export verification (requires CLIPPER_LIVE_SAMPLE_MP4 & CLIPPER_LIVE_FFMPEG_DIR)"]
+    #[ignore = "Local-only live FFmpeg export verification (requires KLYPWISE_LIVE_SAMPLE_MP4 & KLYPWISE_LIVE_FFMPEG_DIR)"]
     async fn test_live_ffmpeg_export_end_to_end() {
-        let sample_mp4 = std::env::var("CLIPPER_LIVE_SAMPLE_MP4")
-            .expect("Set CLIPPER_LIVE_SAMPLE_MP4 to a valid local MP4 clip");
-        let ffmpeg_dir = PathBuf::from(std::env::var("CLIPPER_LIVE_FFMPEG_DIR").expect(
-            "Set CLIPPER_LIVE_FFMPEG_DIR to directory containing ffmpeg.exe & ffprobe.exe",
+        let sample_mp4 = std::env::var("KLYPWISE_LIVE_SAMPLE_MP4")
+            .expect("Set KLYPWISE_LIVE_SAMPLE_MP4 to a valid local MP4 clip");
+        let ffmpeg_dir = PathBuf::from(std::env::var("KLYPWISE_LIVE_FFMPEG_DIR").expect(
+            "Set KLYPWISE_LIVE_FFMPEG_DIR to directory containing ffmpeg.exe & ffprobe.exe",
         ));
 
         let ffmpeg_exe = ffmpeg_dir.join("ffmpeg.exe");
@@ -2476,7 +2476,7 @@ mod tests {
         let comp_path = ws.join("cache/youtube/aqz-KE-bpKQ/src.mp4");
         std::fs::copy(&sample_mp4, &comp_path).unwrap();
 
-        // Probe real source dimensions/audio so crop & SSIM match any CLIPPER_LIVE_SAMPLE_MP4
+        // Probe real source dimensions/audio so crop & SSIM match any KLYPWISE_LIVE_SAMPLE_MP4
         let src_probe_out = std::process::Command::new(&ffprobe_exe)
             .args([
                 "-v",

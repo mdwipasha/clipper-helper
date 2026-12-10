@@ -1,23 +1,23 @@
 //! Integration tests running the REAL pinned binaries through the production `SidecarSupervisor`
 //! and `installer` pipelines.
 //!
-//! Set `CLIPPER_REQUIRE_REAL_COMPONENTS=1` (as in CI after `fetch-pinned-components`) to fail
+//! Set `KLYPWISE_REQUIRE_REAL_COMPONENTS=1` (as in CI after `fetch-pinned-components`) to fail
 //! loudly if `tools/dev-fixtures/real/manifest.json` is missing.
 
-use clipper_helper_desktop_lib::archive::ArchiveLimits;
-use clipper_helper_desktop_lib::capabilities::{
+use klypwise_desktop_lib::archive::ArchiveLimits;
+use klypwise_desktop_lib::capabilities::{
     verify_installed_component_capabilities, CapabilityStatus, VerifyMode,
 };
-use clipper_helper_desktop_lib::installer::{
+use klypwise_desktop_lib::installer::{
     install_verified_artifact_with_options, reconcile_startup, rollback_component,
     DefaultCapCheckHook, InUseRegistry, InstallError,
 };
-use clipper_helper_desktop_lib::manifest::ComponentManifest;
-use clipper_helper_desktop_lib::security;
-use clipper_helper_desktop_lib::sidecars::{
+use klypwise_desktop_lib::manifest::ComponentManifest;
+use klypwise_desktop_lib::security;
+use klypwise_desktop_lib::sidecars::{
     create_yt_dlp_spec, SidecarEnv, SidecarError, SidecarSpec, SidecarSupervisor,
 };
-use clipper_helper_desktop_lib::store::LocalStore;
+use klypwise_desktop_lib::store::LocalStore;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -29,17 +29,17 @@ fn real_fixtures_dir() -> PathBuf {
 fn load_real_manifest_or_skip(file_name: &str) -> Option<(PathBuf, ComponentManifest)> {
     let dir = real_fixtures_dir();
     let manifest_path = dir.join(file_name);
-    let required = std::env::var("CLIPPER_REQUIRE_REAL_COMPONENTS").as_deref() == Ok("1");
+    let required = std::env::var("KLYPWISE_REQUIRE_REAL_COMPONENTS").as_deref() == Ok("1");
 
     if !manifest_path.is_file() {
         if required {
             panic!(
-                "CLIPPER_REQUIRE_REAL_COMPONENTS=1 but missing '{}'. Run `node tools/src/fetch-pinned-components.js` first.",
+                "KLYPWISE_REQUIRE_REAL_COMPONENTS=1 but missing '{}'. Run `node tools/src/fetch-pinned-components.js` first.",
                 manifest_path.display()
             );
         }
         eprintln!(
-            "Skipping real binary test: '{}' not found (run `pnpm --filter @clipper-helper/tools fetch-pinned-components` to enable locally).",
+            "Skipping real binary test: '{}' not found (run `pnpm --filter @klypwise/tools fetch-pinned-components` to enable locally).",
             manifest_path.display()
         );
         return None;
@@ -68,7 +68,7 @@ fn local_payload_from_real_url(fixtures_dir: &Path, url: &str) -> PathBuf {
 fn setup_workspace() -> (TempDir, PathBuf, LocalStore, InUseRegistry) {
     let tmp = TempDir::new().expect("tempdir");
     let ws = security::ensure_workspace_with_root(tmp.path()).expect("init workspace");
-    let store = LocalStore::open(&ws.join("clipper.db")).expect("open sqlite");
+    let store = LocalStore::open(&ws.join("klypwise.db")).expect("open sqlite");
     let in_use = InUseRegistry::new();
     (tmp, ws, store, in_use)
 }

@@ -1724,11 +1724,11 @@ mod tests {
     }
 
     /// Local-only live test using the pinned dev-fixtures `yt-dlp.exe` and `qjs.exe`.
-    /// Requires `CLIPPER_LIVE_YT_TEST=1`; ignored in CI because cloud runners hit YouTube bot checks.
+    /// Requires `KLYPWISE_LIVE_YT_TEST=1`; ignored in CI because cloud runners hit YouTube bot checks.
     #[tokio::test]
-    #[ignore = "Local-only live YouTube probe (run with CLIPPER_LIVE_YT_TEST=1)"]
+    #[ignore = "Local-only live YouTube probe (run with KLYPWISE_LIVE_YT_TEST=1)"]
     async fn test_local_live_yt_dlp_probe() {
-        if std::env::var("CLIPPER_LIVE_YT_TEST").as_deref() != Ok("1") {
+        if std::env::var("KLYPWISE_LIVE_YT_TEST").as_deref() != Ok("1") {
             return;
         }
         let dir = TempDir::new().unwrap();

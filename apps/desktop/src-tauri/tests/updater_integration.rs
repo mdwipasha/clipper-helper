@@ -6,15 +6,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use clipper_helper_desktop_lib::manifest::{
+use ed25519_dalek::{Signer, SigningKey};
+use klypwise_desktop_lib::manifest::{
     ComponentManifest, ComponentManifestEntry, ManifestPublicKey,
 };
-use clipper_helper_desktop_lib::net::NetError;
-use clipper_helper_desktop_lib::store::LocalStore;
-use clipper_helper_desktop_lib::updater::{
+use klypwise_desktop_lib::net::NetError;
+use klypwise_desktop_lib::store::LocalStore;
+use klypwise_desktop_lib::updater::{
     download_and_verify_component, fetch_and_verify_manifest, DownloadProgress,
 };
-use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -428,7 +428,7 @@ async fn test_disk_space_preflight_check() {
         component: "huge-comp".into(),
         version: "1.0.0".into(),
         platform: "windows-x86_64".into(),
-        url: "https://cdn.clipperhelper.com/huge.bin".into(),
+        url: "https://cdn.klypwise.com/huge.bin".into(),
         size_bytes: huge_bytes,
         sha256: "0000000000000000000000000000000000000000000000000000000000000000".into(),
         archive: "none".into(),
@@ -494,7 +494,7 @@ async fn test_fetch_and_verify_manifest_via_dev_server() {
     std::fs::write(temp_srv.path().join("manifest.json.sig"), &sig_bytes).expect("write sig");
 
     let temp_db_dir = TempDir::new().expect("db dir");
-    let db_path = temp_db_dir.path().join("clipper_test.db");
+    let db_path = temp_db_dir.path().join("klypwise_test.db");
     let store = LocalStore::open(&db_path).expect("open store");
 
     let extra_keys = vec![ManifestPublicKey {
@@ -549,7 +549,7 @@ async fn test_fetch_and_verify_manifest_via_dev_server() {
 
 #[tokio::test]
 async fn test_dev_panel_full_flow_sequence() {
-    use clipper_helper_desktop_lib::dev_commands::{
+    use klypwise_desktop_lib::dev_commands::{
         dev_stop_fixture_server, start_fixture_server_on_port, DEV_EXTRA_KEYS,
     };
 

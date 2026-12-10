@@ -1,7 +1,7 @@
 [package]
-name = "clipper-helper-desktop"
+name = "klypwise-desktop"
 version = "0.1.0-beta.1"
-description = "ClipperHelper Desktop Core"
+description = "Klypwise Desktop Core"
 edition = "2021"
 
 [workspace]
@@ -12,7 +12,7 @@ members = [
 ]
 
 [lib]
-name = "clipper_helper_desktop_lib"
+name = "klypwise_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -51,13 +51,13 @@ pub struct DiagnosticsReportOptions {
     pub crash_record: Option<CrashRecord>,
 }
 
-/// Generates a unique human-readable diagnostics identifier formatted as `CH-XXXX-XXXX`.
+/// Generates a unique human-readable diagnostics identifier formatted as `KW-XXXX-XXXX`.
 pub fn generate_report_id() -> String {
     let raw = uuid::Uuid::new_v4()
         .simple()
         .to_string()
         .to_ascii_uppercase();
-    format!("CH-{}-{}", &raw[0..4], &raw[4..8])
+    format!("KW-{}-{}", &raw[0..4], &raw[4..8])
 }
 
 fn unix_now_secs() -> u64 {
@@ -325,7 +325,7 @@ fn build_ringkasan_section(
     // Start with generous note & error detail caps, shrink only if > 4096 bytes.
     for (note_cap, err_cap) in [(600usize, 180usize), (250, 96), (80, 48)] {
         let mut s = String::new();
-        let _ = writeln!(s, "# ClipperHelper Diagnostics Report");
+        let _ = writeln!(s, "# Klypwise Diagnostics Report");
         let _ = writeln!(s, "## RINGKASAN");
         let _ = writeln!(
             s,
@@ -497,7 +497,7 @@ fn build_ringkasan_section(
     // Extreme fallback truncation should fixed fields themselves exceed 4096 bytes.
     let hard = truncate_utf8_bytes(
         &format!(
-            "# ClipperHelper Diagnostics Report\n## RINGKASAN\n- ID Laporan: {}\n- Versi App: {}\n- Catatan: {}\n",
+            "# Klypwise Diagnostics Report\n## RINGKASAN\n- ID Laporan: {}\n- Versi App: {}\n- Catatan: {}\n",
             report_id,
             crate::manifest::format_component_version(&opts.app_version),
             truncate_utf8_bytes(&clean_note.replace('\n', " "), 200)
@@ -1149,7 +1149,7 @@ mod tests {
     fn test_report_enforces_4kb_ringkasan_100kb_clipboard_and_1mb_file_caps_with_redaction_scan() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
 
         // Populate realistic dirty entries: secret token, email, username in path, job with URL vs 11-char ID
         store.set_setting("language", "id").unwrap();
@@ -1158,17 +1158,17 @@ mod tests {
             .unwrap();
 
         // Write oversized log lines (> 150 KB across newest 80 lines) to exercise clipboard ~100 KB truncation + notice
-        let big_log_line = "stage=transcribe progress=45% buffer=0123456789abcdef0123456789abcdef user=C:\\Users\\RahmatClipper\\clip.mp4 email=rahmat@domain.id token=tok_secret_99 Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig1234567890 ".repeat(10);
+        let big_log_line = "stage=transcribe progress=45% buffer=0123456789abcdef0123456789abcdef user=C:\\Users\\RahmatKlypwise\\clip.mp4 email=rahmat@domain.id token=tok_secret_99 Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig1234567890 ".repeat(10);
         let mut big_log_content = String::new();
         for i in 0..80 {
             big_log_content.push_str(&format!(
-                "[2026-11-26T10:00:{:02}Z] INFO clipper_helper_desktop_lib::stage: line={} {}\n",
+                "[2026-11-26T10:00:{:02}Z] INFO klypwise_desktop_lib::stage: line={} {}\n",
                 i % 60,
                 i,
                 big_log_line
             ));
         }
-        std::fs::write(ws.join("logs/clipper.log"), &big_log_content).unwrap();
+        std::fs::write(ws.join("logs/klypwise.log"), &big_log_content).unwrap();
 
         store
             .record_error_event(NewErrorEvent {
@@ -1176,7 +1176,7 @@ mod tests {
                 stage: "download".into(),
                 job_id: Some("job-99".into()),
                 message_key: "err.E_YT_EXTRACT_FAILED.body".into(),
-                detail: "Failed fetching https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s#frag for C:\\Users\\RahmatClipper\\out.mp4".into(),
+                detail: "Failed fetching https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s#frag for C:\\Users\\RahmatKlypwise\\out.mp4".into(),
                 stderr_tail: "ERROR: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig1234567890 rahmat@domain.id".into(),
                 app_version: "0.1.0".into(),
                 component_versions_json: "{}".into(),
@@ -1205,7 +1205,7 @@ mod tests {
             },
         );
 
-        assert!(bundle.report_id.starts_with("CH-"));
+        assert!(bundle.report_id.starts_with("KW-"));
         assert!(
             bundle.ringkasan_bytes as usize <= RINGKASAN_MAX_BYTES,
             "RINGKASAN exceeded 4 KB: {}",
@@ -1226,7 +1226,7 @@ mod tests {
         // Scan entire report for forbidden secret/PII patterns!
         for combined in [&bundle.preview_text, &bundle.full_text] {
             for forbidden in [
-                "RahmatClipper",
+                "RahmatKlypwise",
                 "@",
                 "Bearer ",
                 "token=",
@@ -1248,7 +1248,7 @@ mod tests {
     fn test_video_id_toggle_controls_11_char_id_visibility() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
 
         // Seed a project + job with an 11-char video ID via SQLite
         {
@@ -1308,7 +1308,7 @@ mod tests {
     fn test_diagnostics_report_polish_and_user_note_redaction() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
 
         // Repeated identical error (3x) and a long repeated reason (> 120 chars)
         for _ in 0..3 {
@@ -1465,7 +1465,7 @@ mod tests {
     fn test_preview_section_and_counters_appear_in_report() {
         let dir = TempDir::new().unwrap();
         let ws = dir.path().to_path_buf();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         store
             .record_preview_telemetry(
                 "timecode_only",
@@ -1522,7 +1522,7 @@ mod tests {
     fn test_caption_section_and_edit_rate_in_report() {
         let dir = TempDir::new().unwrap();
         let ws = dir.path().to_path_buf();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         store
             .record_caption_run_metric(
                 "proj-secret-title",
@@ -1585,7 +1585,7 @@ mod tests {
     fn test_export_job_dimensions_appear_in_diagnostics_report() {
         let dir = TempDir::new().unwrap();
         let ws = dir.path().to_path_buf();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
 
         let parsed = crate::url_intake::parse_youtube_url("https://youtu.be/aqz-KE-bpKQ").unwrap();
         let info = crate::probe::ProbeInfo {

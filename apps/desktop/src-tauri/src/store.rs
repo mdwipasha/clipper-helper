@@ -3458,7 +3458,7 @@ mod tests {
         let ws_dir = TempDir::new().unwrap();
         let ws_root = ws_dir.path();
         fs::create_dir_all(ws_root.join("projects")).unwrap();
-        let store = LocalStore::open(&ws_root.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws_root.join("klypwise.db")).unwrap();
         let repo = ProjectRepo::new(&store);
 
         let mut created_ids = Vec::new();
@@ -3663,7 +3663,7 @@ mod tests {
     #[test]
     fn test_recent_job_summaries_extract_export_dimensions() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let store = LocalStore::open(&tmp.path().join("clipper.db")).unwrap();
+        let store = LocalStore::open(&tmp.path().join("klypwise.db")).unwrap();
         let parsed = crate::url_intake::parse_youtube_url("https://youtu.be/dQw4w9WgXcQ").unwrap();
         let info = crate::probe::ProbeInfo {
             id: "dQw4w9WgXcQ".to_string(),

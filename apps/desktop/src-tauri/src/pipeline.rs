@@ -873,7 +873,7 @@ mod tests {
     async fn test_execute_generate_job_avc1_skips_proxy_and_saves_composition() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
 
         let proj = make_ranged_project(&store, "aqz-KE-bpKQ", 120, 15_000, 75_000);
@@ -912,9 +912,9 @@ mod tests {
             max_range_seconds: 300,
             handle_seconds: 5,
             extra_sidecar_env: vec![
-                ("CLIPPER_FAKE_YTDLP_SCENARIO".into(), "success".into()),
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+                ("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
             ],
             free_space_override: Some(10 * 1024 * 1024 * 1024),
             cancel_token: token,
@@ -952,7 +952,7 @@ mod tests {
     async fn test_execute_generate_job_vp9_runs_prepare_preview_proxy() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
 
         let proj = make_ranged_project(&store, "WufkeDaJisQ", 120, 15_000, 75_000);
@@ -991,13 +991,13 @@ mod tests {
             max_range_seconds: 300,
             handle_seconds: 5,
             extra_sidecar_env: vec![
-                ("CLIPPER_FAKE_YTDLP_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), "success".into()),
                 (
-                    "CLIPPER_FAKE_FFPROBE_SCENARIO".into(),
+                    "KLYPWISE_FAKE_FFPROBE_SCENARIO".into(),
                     "vp9_then_avc1".into(),
                 ),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
-                ("CLIPPER_FAKE_FFMPEG_SCENARIO".into(), "success".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+                ("KLYPWISE_FAKE_FFMPEG_SCENARIO".into(), "success".into()),
             ],
             free_space_override: Some(10 * 1024 * 1024 * 1024),
             cancel_token: token,

@@ -1,7 +1,7 @@
 //! Crash capture: Rust panic hook + unclean-shutdown session marker (M1.1d-lite Part 4b).
 //!
 //! Writes redacted panic details + backtrace into `<logs_dir>/crash-latest.json` and appends a
-//! redacted line to `<logs_dir>/clipper-crash.log`, while managing `<logs_dir>/session.active.json`
+//! redacted line to `<logs_dir>/klypwise-crash.log`, while managing `<logs_dir>/session.active.json`
 //! so unclean exits are surfaced cleanly on next startup.
 
 use std::backtrace::Backtrace;
@@ -18,7 +18,7 @@ use crate::security;
 
 pub const SESSION_MARKER_FILE: &str = "session.active.json";
 pub const CRASH_RECORD_FILE: &str = "crash-latest.json";
-pub const CRASH_LOG_FILE: &str = "clipper-crash.log";
+pub const CRASH_LOG_FILE: &str = "klypwise-crash.log";
 pub const MAX_PANIC_BACKTRACE_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -227,14 +227,14 @@ pub fn install_shutdown_handlers(logs_dir: PathBuf, app_version: String) {
             let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), 1);
         }
         std::thread::Builder::new()
-            .name("clipper-shutdown-listener".into())
+            .name("klypwise-shutdown-listener".into())
             .spawn(|| unsafe {
                 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
                     CreateWindowExW, DispatchMessageW, GetMessageW, RegisterClassW,
                     TranslateMessage, MSG, WNDCLASSW, WS_OVERLAPPEDWINDOW,
                 };
-                let class_name: Vec<u16> = "ClipperShutdownWatcher\0".encode_utf16().collect();
+                let class_name: Vec<u16> = "KlypwiseShutdownWatcher\0".encode_utf16().collect();
                 let hinstance = GetModuleHandleW(std::ptr::null());
                 let wc = WNDCLASSW {
                     style: 0,
@@ -435,7 +435,7 @@ mod tests {
     #[ignore]
     fn child_panic_fixture() {
         let logs_dir = PathBuf::from(
-            std::env::var("CLIPPER_TEST_PANIC_LOGS").expect("CLIPPER_TEST_PANIC_LOGS required"),
+            std::env::var("KLYPWISE_TEST_PANIC_LOGS").expect("KLYPWISE_TEST_PANIC_LOGS required"),
         );
         let _ = begin_session(&logs_dir, "0.1.0-test");
         install_panic_hook(logs_dir, "0.1.0-test".to_string());
@@ -455,7 +455,7 @@ mod tests {
             .arg("crash::tests::child_panic_fixture")
             .arg("--ignored")
             .arg("--nocapture")
-            .env("CLIPPER_TEST_PANIC_LOGS", &logs_dir)
+            .env("KLYPWISE_TEST_PANIC_LOGS", &logs_dir)
             .output()
             .expect("spawn child test process");
 

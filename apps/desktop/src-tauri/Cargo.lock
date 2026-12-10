@@ -517,39 +517,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "clipper-helper-desktop"
-version = "0.1.0-beta.1"
-dependencies = [
- "dunce",
- "ed25519-dalek",
- "futures-util",
- "hex",
- "regex",
- "reqwest 0.12.12",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.8",
- "specta",
- "specta-typescript",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-specta",
- "tempfile",
- "thiserror 2.0.11",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "windows-sys 0.59.0",
- "zip",
-]
-
-[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1636,7 +1603,7 @@ dependencies = [
 name = "harness-supervisor"
 version = "0.1.0"
 dependencies = [
- "clipper-helper-desktop",
+ "klypwise-desktop",
  "tokio",
 ]
 
@@ -2141,6 +2108,39 @@ checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
 dependencies = [
  "bitflags 2.9.4",
  "serde",
+]
+
+[[package]]
+name = "klypwise-desktop"
+version = "0.1.0-beta.1"
+dependencies = [
+ "dunce",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "regex",
+ "reqwest 0.12.12",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.8",
+ "specta",
+ "specta-typescript",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-specta",
+ "tempfile",
+ "thiserror 2.0.11",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "windows-sys 0.59.0",
+ "zip",
 ]
 
 [[package]]

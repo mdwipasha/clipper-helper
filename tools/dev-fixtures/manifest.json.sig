@@ -1,4 +1,4 @@
 {
-  "kid": "clipper-manifest-dev",
-  "signature": "4bdaa886d88a116ca353c45e47610c8d71ef5aa0d2dd8e55652c0cfcb4a8e6a3c5e549fb869ae46735eec86e39e6cee1937ad61264ae19090e491ad08b3eee0a"
+  "kid": "klypwise-manifest-dev",
+  "signature": "4a65c9ac45fbcb3128c360faae96e8208fe4a204aea288c491ea8d2bb876c74ec95b77cc17f4fdcd110792ad624e769ee875da8415ec08a0580ad969bf4b9104"
 }

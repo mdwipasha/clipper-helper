@@ -6,43 +6,41 @@
 //! Run locally with:
 //!   cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test sync_e2e_tests -- --nocapture
 //! In CI (after `node tools/src/fetch-pinned-components.js --skip-models`):
-//!   CLIPPER_REQUIRE_REAL_COMPONENTS=1 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test sync_e2e_tests
+//!   KLYPWISE_REQUIRE_REAL_COMPONENTS=1 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test sync_e2e_tests
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
 
-use clipper_helper_desktop_lib::archive::ArchiveLimits;
-use clipper_helper_desktop_lib::captions::{
+use klypwise_desktop_lib::archive::ArchiveLimits;
+use klypwise_desktop_lib::captions::{
     persist_transcript_artifact, SourceTranscript, SourceTranscriptWord, TranscriptDiagnostics,
 };
-use clipper_helper_desktop_lib::composition::{
+use klypwise_desktop_lib::composition::{
     canonicalize_and_hash, caption_style_for_preset, compute_centered_portrait_crop,
     default_caption_style, write_project_composition_file, AudioNormalizeConfig,
     CaptionStylePreset, CompositionAudio, CompositionCanvas, CompositionCaptions,
     CompositionExportConfig, CompositionLayout, CompositionSource, CompositionV1, Rect,
     TimelineSegment,
 };
-use clipper_helper_desktop_lib::export_pipeline::{
+use klypwise_desktop_lib::export_pipeline::{
     execute_export_job, ExportRunParams, FakeTicketProvider,
 };
-use clipper_helper_desktop_lib::hardware::{probe_hardware_profile, HardwareProfile};
-use clipper_helper_desktop_lib::installer::{
+use klypwise_desktop_lib::hardware::{probe_hardware_profile, HardwareProfile};
+use klypwise_desktop_lib::installer::{
     install_verified_artifact_with_options, DefaultCapCheckHook, InUseRegistry,
 };
-use clipper_helper_desktop_lib::jobs::{JobCoordinator, StartJobDisposition};
-use clipper_helper_desktop_lib::manifest::ComponentManifest;
-use clipper_helper_desktop_lib::probe::{PreviewMode, ProbeInfo};
-use clipper_helper_desktop_lib::render::{
+use klypwise_desktop_lib::jobs::{JobCoordinator, StartJobDisposition};
+use klypwise_desktop_lib::manifest::ComponentManifest;
+use klypwise_desktop_lib::probe::{PreviewMode, ProbeInfo};
+use klypwise_desktop_lib::render::{
     crop_rect_to_pixels, generate_ass_script, resolve_bundled_fonts_dir,
 };
-use clipper_helper_desktop_lib::resolver::{
-    SETTING_CUSTOM_FFMPEG_PATH, SETTING_CUSTOM_FFMPEG_WARNING,
-};
-use clipper_helper_desktop_lib::security;
-use clipper_helper_desktop_lib::store::{LocalStore, ProjectRecord, ProjectRepo};
-use clipper_helper_desktop_lib::url_intake;
+use klypwise_desktop_lib::resolver::{SETTING_CUSTOM_FFMPEG_PATH, SETTING_CUSTOM_FFMPEG_WARNING};
+use klypwise_desktop_lib::security;
+use klypwise_desktop_lib::store::{LocalStore, ProjectRecord, ProjectRepo};
+use klypwise_desktop_lib::url_intake;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -188,7 +186,7 @@ fn resolve_or_extract_pinned_ffmpeg() -> Option<(PathBuf, PathBuf, Option<PathBu
     let root = repo_root();
     let real_dir = root.join("tools/dev-fixtures/real");
     let manifest_path = real_dir.join("manifest.json");
-    let required = std::env::var("CLIPPER_REQUIRE_REAL_COMPONENTS").as_deref() == Ok("1");
+    let required = std::env::var("KLYPWISE_REQUIRE_REAL_COMPONENTS").as_deref() == Ok("1");
 
     if manifest_path.is_file() {
         let raw = fs::read_to_string(&manifest_path).ok()?;
@@ -205,7 +203,7 @@ fn resolve_or_extract_pinned_ffmpeg() -> Option<(PathBuf, PathBuf, Option<PathBu
             let ff_ver = ff_entry.version.clone();
             if let Some(res) = std::thread::spawn(move || {
                 let ws = security::ensure_workspace_with_root(&install_root).expect("ensure ws");
-                let store = LocalStore::open(&ws.join("clipper.db")).expect("open sqlite");
+                let store = LocalStore::open(&ws.join("klypwise.db")).expect("open sqlite");
                 let in_use = InUseRegistry::new();
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -240,7 +238,7 @@ fn resolve_or_extract_pinned_ffmpeg() -> Option<(PathBuf, PathBuf, Option<PathBu
         }
     }
 
-    if let Ok(custom_dir) = std::env::var("CLIPPER_LIVE_FFMPEG_DIR") {
+    if let Ok(custom_dir) = std::env::var("KLYPWISE_LIVE_FFMPEG_DIR") {
         let p = PathBuf::from(custom_dir);
         let ff = p.join("ffmpeg.exe");
         let fp = p.join("ffprobe.exe");
@@ -260,7 +258,7 @@ fn resolve_or_extract_pinned_ffmpeg() -> Option<(PathBuf, PathBuf, Option<PathBu
 
     if required {
         panic!(
-            "CLIPPER_REQUIRE_REAL_COMPONENTS=1 but pinned FFmpeg was not found under '{}'",
+            "KLYPWISE_REQUIRE_REAL_COMPONENTS=1 but pinned FFmpeg was not found under '{}'",
             manifest_path.display()
         );
     }
@@ -446,7 +444,7 @@ fn setup_real_ffmpeg_workspace(
 ) {
     let tmp = new_temp_dir_on_target(prefix);
     let ws = security::ensure_workspace_with_root(tmp.path()).expect("init workspace");
-    let store = LocalStore::open(&ws.join("clipper.db")).expect("open db");
+    let store = LocalStore::open(&ws.join("klypwise.db")).expect("open db");
     store
         .set_setting(SETTING_CUSTOM_FFMPEG_PATH, &fx.ffmpeg_exe.to_string_lossy())
         .unwrap();
@@ -1261,7 +1259,7 @@ async fn test_sync_4_caption_timing_luminance_and_dtw_fallback() {
     persist_transcript_artifact(&ws_a, &store_a, &transcript).unwrap();
     comp_a.captions.enabled = true;
     comp_a.captions.style = high_contrast.clone();
-    clipper_helper_desktop_lib::composition::sync_composition_captions_from_transcript(
+    klypwise_desktop_lib::composition::sync_composition_captions_from_transcript(
         &mut comp_a,
         Some(&transcript),
     );
@@ -1337,7 +1335,7 @@ async fn test_sync_4_caption_timing_luminance_and_dtw_fallback() {
     );
     comp_b.captions.enabled = true;
     comp_b.captions.style = high_contrast;
-    clipper_helper_desktop_lib::composition::sync_composition_captions_from_transcript(
+    klypwise_desktop_lib::composition::sync_composition_captions_from_transcript(
         &mut comp_b,
         Some(&transcript),
     );
@@ -1593,18 +1591,16 @@ async fn test_sync_6_audio_edge_cases() {
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn test_e2e_full_pipeline_fixture_import_captions_export_and_failures() {
-    use clipper_helper_desktop_lib::archive::ExtractedFileRecord;
-    use clipper_helper_desktop_lib::captions::{
+    use klypwise_desktop_lib::archive::ExtractedFileRecord;
+    use klypwise_desktop_lib::captions::{
         execute_captions_job, load_project_transcript, CaptionsRunParams,
     };
-    use clipper_helper_desktop_lib::export_pipeline::ExportPipelineError;
-    use clipper_helper_desktop_lib::installer::{
-        model_receipt_path, reconcile_startup, InstallReceipt,
-    };
-    use clipper_helper_desktop_lib::jobs::{
+    use klypwise_desktop_lib::export_pipeline::ExportPipelineError;
+    use klypwise_desktop_lib::installer::{model_receipt_path, reconcile_startup, InstallReceipt};
+    use klypwise_desktop_lib::jobs::{
         compute_captions_idempotency_key, compute_export_idempotency_key, JobEventPayload,
     };
-    use clipper_helper_desktop_lib::store::JobRepo;
+    use klypwise_desktop_lib::store::JobRepo;
     use sha2::{Digest, Sha256};
     use std::sync::Mutex;
 
@@ -1626,7 +1622,7 @@ async fn test_e2e_full_pipeline_fixture_import_captions_export_and_failures() {
 
     let tmp = new_temp_dir_on_target("m18_e2e_");
     let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-    let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+    let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
     let in_use = InUseRegistry::new();
 
     // Register real FFmpeg + fake whisper-cli + fake model in workspace
@@ -1712,7 +1708,7 @@ async fn test_e2e_full_pipeline_fixture_import_captions_export_and_failures() {
         .unwrap();
 
     // 1. Debug-only import fixture project (bypasses YouTube)
-    let imported = clipper_helper_desktop_lib::dev_commands::import_fixture_project_inner(
+    let imported = klypwise_desktop_lib::dev_commands::import_fixture_project_inner(
         &ws,
         &store,
         &in_use,
@@ -1756,7 +1752,7 @@ async fn test_e2e_full_pipeline_fixture_import_captions_export_and_failures() {
         device_profile: dev_prof.clone(),
         cancel_token: cap_tok,
         event_sink: Arc::new(move |ev| cap_ev_sink.lock().unwrap().push(ev)),
-        extra_sidecar_env: vec![("CLIPPER_FAKE_WHISPER_SCENARIO".into(), "success".into())],
+        extra_sidecar_env: vec![("KLYPWISE_FAKE_WHISPER_SCENARIO".into(), "success".into())],
         stall_timeout_override: None,
     })
     .await
@@ -1941,11 +1937,11 @@ async fn test_e2e_full_pipeline_fixture_import_captions_export_and_failures() {
 
     // 4d. Failure injection: early encoder fallback using seeded failing candidate
     let _ = store.set_setting(
-        clipper_helper_desktop_lib::encoder::SETTING_PREFERRED_ENCODER,
+        klypwise_desktop_lib::encoder::SETTING_PREFERRED_ENCODER,
         "h264_nvenc",
     );
     let _ = store.set_setting(
-        clipper_helper_desktop_lib::encoder::SETTING_ENCODER_FINGERPRINT,
+        klypwise_desktop_lib::encoder::SETTING_ENCODER_FINGERPRINT,
         &hw.fingerprint,
     );
     let has_nvidia = hw

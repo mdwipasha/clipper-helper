@@ -412,7 +412,7 @@ mod tests {
     async fn test_prepare_preview_stage_fake_sidecar_progress_and_cache_hit() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
 
@@ -423,9 +423,9 @@ mod tests {
         let progress_calls = Arc::new(Mutex::new(0usize));
         let pc = progress_calls.clone();
         let env = vec![
-            ("CLIPPER_FAKE_FFMPEG_SCENARIO".into(), "success".into()),
-            ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
-            ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+            ("KLYPWISE_FAKE_FFMPEG_SCENARIO".into(), "success".into()),
+            ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
+            ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
         ];
 
         let out = run_prepare_preview_stage(
@@ -476,11 +476,11 @@ mod tests {
     }
 
     /// Local-only VP9 sample transcode test via real `h264_mf` + `ffprobe`.
-    /// Run manually with `$env:CLIPPER_LIVE_VP9_SAMPLE="path\to\sample_vp9.webm"; cargo test --lib preview_proxy::tests::test_local_real_vp9_preview_proxy -- --ignored --nocapture`
+    /// Run manually with `$env:KLYPWISE_LIVE_VP9_SAMPLE="path\to\sample_vp9.webm"; cargo test --lib preview_proxy::tests::test_local_real_vp9_preview_proxy -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn test_local_real_vp9_preview_proxy() {
-        let Ok(sample_str) = std::env::var("CLIPPER_LIVE_VP9_SAMPLE") else {
+        let Ok(sample_str) = std::env::var("KLYPWISE_LIVE_VP9_SAMPLE") else {
             return;
         };
         let sample_path = PathBuf::from(sample_str);
@@ -488,7 +488,7 @@ mod tests {
             return;
         }
         let ws = security::ensure_workspace().expect("ensure workspace");
-        let store = LocalStore::open(&ws.join("clipper.db")).expect("open store");
+        let store = LocalStore::open(&ws.join("klypwise.db")).expect("open store");
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
         let ffprobe = resolver
             .resolve_executable("ffmpeg", "ffprobe.exe")

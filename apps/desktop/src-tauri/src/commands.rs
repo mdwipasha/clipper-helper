@@ -53,9 +53,9 @@ use crate::store::{
 use crate::thumbnails::{self, ThumbnailError, ThumbnailManifest};
 use crate::WorkspaceState;
 
-pub const DEFAULT_PRODUCTION_MANIFEST_URL: &str = env!("CLIPPER_PRODUCTION_MANIFEST_URL");
-pub const BETA_GUIDE_URL: &str = env!("CLIPPER_BETA_GUIDE_URL");
-pub const APP_BUILD_ID: &str = env!("CLIPPER_BUILD_ID");
+pub const DEFAULT_PRODUCTION_MANIFEST_URL: &str = env!("KLYPWISE_PRODUCTION_MANIFEST_URL");
+pub const BETA_GUIDE_URL: &str = env!("KLYPWISE_BETA_GUIDE_URL");
+pub const APP_BUILD_ID: &str = env!("KLYPWISE_BUILD_ID");
 const EMBEDDED_THIRD_PARTY_NOTICES: &str =
     include_str!("../resources/notices/THIRD_PARTY_NOTICES.md");
 
@@ -415,9 +415,9 @@ fn resolve_manifest_urls(override_url: Option<&str>) -> ManifestUrlConfig {
     #[cfg(debug_assertions)]
     let url = {
         // In debug builds, default to the local dev fixture server's real manifest.
-        // Override with CLIPPER_MANIFEST_URL env var or the UI text field.
+        // Override with KLYPWISE_MANIFEST_URL env var or the UI text field.
         let mut resolved = "http://127.0.0.1:8080/real/manifest.json".to_string();
-        if let Ok(env_url) = std::env::var("CLIPPER_MANIFEST_URL") {
+        if let Ok(env_url) = std::env::var("KLYPWISE_MANIFEST_URL") {
             let trimmed = env_url.trim();
             if !trimmed.is_empty() {
                 resolved = trimmed.to_string();
@@ -431,9 +431,9 @@ fn resolve_manifest_urls(override_url: Option<&str>) -> ManifestUrlConfig {
     #[cfg(not(debug_assertions))]
     let url = {
         let _ = override_url;
-        // Release builds allow an HTTPS allowlisted CLIPPER_MANIFEST_URL override (for staging/forks);
+        // Release builds allow an HTTPS allowlisted KLYPWISE_MANIFEST_URL override (for staging/forks);
         // UI override remains disabled and non-HTTPS / unallowlisted URLs fall back cleanly.
-        std::env::var("CLIPPER_MANIFEST_URL")
+        std::env::var("KLYPWISE_MANIFEST_URL")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty() && crate::net::validate_download_url(s).is_ok())
@@ -560,7 +560,7 @@ fn manifest_overview_from_manifest(
 pub fn get_app_info() -> AppInfo {
     tracing::info!("get_app_info invoked");
     AppInfo {
-        name: "ClipperHelper".to_string(),
+        name: "Klypwise".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
     }
@@ -664,17 +664,17 @@ pub async fn fetch_components_manifest(
     #[cfg(debug_assertions)]
     let extra_keys_owned: Option<Vec<manifest::ManifestPublicKey>> = {
         let mut keys = vec![manifest::ManifestPublicKey {
-            kid: "clipper-manifest-dev",
+            kid: "klypwise-manifest-dev",
             public_key_hex: "aaaf48f0cbd01c1f79573f139a5b0401b488ac44e0b103d64dea533b075c997b",
         }];
         let pub_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.dev-keys/clipper-manifest-dev.pub.hex");
+            .join("../../../.dev-keys/klypwise-manifest-dev.pub.hex");
         if let Ok(raw_hex) = std::fs::read_to_string(pub_path) {
             let trimmed = raw_hex.trim().to_string();
             if trimmed.len() == 64 && !keys.iter().any(|k| k.public_key_hex == trimmed) {
                 let leaked: &'static str = Box::leak(trimmed.into_boxed_str());
                 keys.push(manifest::ManifestPublicKey {
-                    kid: "clipper-manifest-dev",
+                    kid: "klypwise-manifest-dev",
                     public_key_hex: leaked,
                 });
             }
@@ -1422,18 +1422,18 @@ fn build_about_info_inner(
     let manifest_origin = DEFAULT_PRODUCTION_MANIFEST_URL
         .split("/releases/")
         .next()
-        .unwrap_or("https://github.com/mdwipasha/clipper-helper-releases");
+        .unwrap_or("https://github.com/mdwipasha/klypwise-releases");
 
     let ffmpeg_source_info = format!(
-        "ClipperHelper menyertakan build shared FFmpeg berlisensi LGPLv3 (BtbN FFmpeg-Builds, tanpa komponen GPL/nonfree) \
+        "Klypwise menyertakan build shared FFmpeg berlisensi LGPLv3 (BtbN FFmpeg-Builds, tanpa komponen GPL/nonfree) \
 beserta teks lisensi, informasi build, dan penawaran kode sumber di folder licenses/ di samping berkas aplikasi, \
 serta menayangkan mirror arsip kode sumber dan biner di {}. \
-Sesuai hak modifikasi LGPLv3 §6, Anda dapat menguji atau mengganti biner FFmpeg melalui variabel lingkungan CLIPPER_FFMPEG_PATH (prioritas tertinggi).",
+Sesuai hak modifikasi LGPLv3 §6, Anda dapat menguji atau mengganti biner FFmpeg melalui variabel lingkungan KLYPWISE_FFMPEG_PATH (prioritas tertinggi).",
         manifest_origin
     );
 
     Ok(AboutInfo {
-        app_name: "ClipperHelper".to_string(),
+        app_name: "Klypwise".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         build_id: APP_BUILD_ID.to_string(),
         platform: std::env::consts::OS.to_string(),
@@ -1981,7 +1981,7 @@ pub fn update_project_range(
 #[specta::specta]
 pub fn get_preview_config() -> PreviewConfigResponse {
     #[cfg(debug_assertions)]
-    let bridge_url = std::env::var("CLIPPER_BRIDGE_URL")
+    let bridge_url = std::env::var("KLYPWISE_BRIDGE_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -2351,7 +2351,7 @@ pub fn retry_job(app: tauri::AppHandle, job_id: String) -> Result<JobRecord, App
 // Export pipeline commands (M1.7)
 // ---------------------------------------------------------------------------
 
-/// Default export output directory: `%USERPROFILE%\Videos\ClipperHelper`.
+/// Default export output directory: `%USERPROFILE%\Videos\Klypwise`.
 fn default_export_output_dir() -> Result<PathBuf, AppCommandError> {
     let user_profile = std::env::var("USERPROFILE").map_err(|_| {
         AppCommandError::simple(
@@ -2365,7 +2365,7 @@ fn default_export_output_dir() -> Result<PathBuf, AppCommandError> {
         // Fallback: try USERPROFILE directly if Videos doesn't exist
         tracing::warn!("Videos directory not found, will create under USERPROFILE\\Videos");
     }
-    Ok(videos_dir.join("ClipperHelper"))
+    Ok(videos_dir.join("Klypwise"))
 }
 
 /// Starts an export job for `project_id`. Returns the `JobRecord` synchronously;
@@ -3617,7 +3617,7 @@ mod tests {
     #[test]
     fn test_get_app_info() {
         let info = get_app_info();
-        assert_eq!(info.name, "ClipperHelper");
+        assert_eq!(info.name, "Klypwise");
         assert!(!info.version.is_empty());
         assert!(!info.platform.is_empty());
     }
@@ -3791,7 +3791,7 @@ mod tests {
     async fn test_get_project_media_relative_paths_proxy_and_missing_states() {
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let in_use = InUseRegistry::new();
 
         let src_rel = "cache/source_demo.mp4";
@@ -3835,7 +3835,7 @@ mod tests {
     fn test_save_composition_validates_rejects_bad_inputs_and_persists_edited_hash() {
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let src_rel = "cache/source_demo.mp4";
         std::fs::create_dir_all(ws.join("cache")).unwrap();
         std::fs::write(ws.join(src_rel), b"ORIG").unwrap();
@@ -3928,7 +3928,7 @@ mod tests {
         assert_eq!(out.project.status, "edited");
         assert_ne!(out.composition_hash, orig_hash);
 
-        let store_reopened = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store_reopened = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let loaded = load_project_composition_string(&ws, &store_reopened, &out.project).unwrap();
         let loaded_comp: CompositionV1 = serde_json::from_str(&loaded).unwrap();
         assert_eq!(loaded_comp.timeline[0].in_ms, 6_000);
@@ -3939,7 +3939,7 @@ mod tests {
     async fn test_save_composition_crash_recovery_preserves_last_committed_state() {
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let in_use = InUseRegistry::new();
 
         let src_rel = "cache/source_crash.mp4";
@@ -3975,7 +3975,7 @@ mod tests {
         .unwrap();
         drop(store);
 
-        let reopened_store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let reopened_store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let restored = resolve_project_media_inner(&ws, &reopened_store, &in_use, &proj.id, 300)
             .await
             .unwrap();
@@ -4000,7 +4000,7 @@ mod tests {
     fn test_beta0_first_run_notice_persists_and_about_info_loads_notices() {
         let tmp = tempfile::TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let in_use = InUseRegistry::new();
 
         let initial = build_settings_overview(&ws, &store).unwrap();

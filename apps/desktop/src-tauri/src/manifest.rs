@@ -54,28 +54,28 @@ pub fn format_component_version(version: &str) -> String {
 const fn parse_u64_const(s: &str) -> u64 {
     let bytes = s.as_bytes();
     if bytes.is_empty() {
-        panic!("CLIPPER_MIN_MANIFEST_SEQUENCE must not be empty");
+        panic!("KLYPWISE_MIN_MANIFEST_SEQUENCE must not be empty");
     }
     let mut res: u64 = 0;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         if b < b'0' || b > b'9' {
-            panic!("CLIPPER_MIN_MANIFEST_SEQUENCE must be a positive integer");
+            panic!("KLYPWISE_MIN_MANIFEST_SEQUENCE must be a positive integer");
         }
         res = res * 10 + (b - b'0') as u64;
         i += 1;
     }
     if res < 1 {
-        panic!("CLIPPER_MIN_MANIFEST_SEQUENCE must be >= 1");
+        panic!("KLYPWISE_MIN_MANIFEST_SEQUENCE must be >= 1");
     }
     res
 }
 
-/// Build-time floor for manifest sequence number (injected from CLIPPER_MIN_MANIFEST_SEQUENCE).
+/// Build-time floor for manifest sequence number (injected from KLYPWISE_MIN_MANIFEST_SEQUENCE).
 /// Prevents replay and rollback attacks even if the local database is reset, recreated,
 /// or recovered from corruption (ARCHITECTURE §9, §13).
-pub const MIN_MANIFEST_SEQUENCE: u64 = parse_u64_const(env!("CLIPPER_MIN_MANIFEST_SEQUENCE"));
+pub const MIN_MANIFEST_SEQUENCE: u64 = parse_u64_const(env!("KLYPWISE_MIN_MANIFEST_SEQUENCE"));
 
 /// Embedded public key entry with kid.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,17 +86,17 @@ pub struct ManifestPublicKey {
 
 /// Pinned embedded manifest signing keys (`manifest-active` + `manifest-next`).
 /// Release builds (`#[cfg(not(debug_assertions))]`) embed ONLY the production kids;
-/// debug builds additionally permit `clipper-manifest-dev` for local fixture testing.
+/// debug builds additionally permit `klypwise-manifest-dev` for local fixture testing.
 /// Kept strictly separate from export ticket signing keys per SECURITY §8.
 #[cfg(not(debug_assertions))]
 pub const EMBEDDED_MANIFEST_KEYS: &[ManifestPublicKey] = &[
     ManifestPublicKey {
         kid: "manifest-active",
-        public_key_hex: env!("CLIPPER_MANIFEST_ACTIVE_PUB_HEX"),
+        public_key_hex: env!("KLYPWISE_MANIFEST_ACTIVE_PUB_HEX"),
     },
     ManifestPublicKey {
         kid: "manifest-next",
-        public_key_hex: env!("CLIPPER_MANIFEST_NEXT_PUB_HEX"),
+        public_key_hex: env!("KLYPWISE_MANIFEST_NEXT_PUB_HEX"),
     },
 ];
 
@@ -104,14 +104,14 @@ pub const EMBEDDED_MANIFEST_KEYS: &[ManifestPublicKey] = &[
 pub const EMBEDDED_MANIFEST_KEYS: &[ManifestPublicKey] = &[
     ManifestPublicKey {
         kid: "manifest-active",
-        public_key_hex: env!("CLIPPER_MANIFEST_ACTIVE_PUB_HEX"),
+        public_key_hex: env!("KLYPWISE_MANIFEST_ACTIVE_PUB_HEX"),
     },
     ManifestPublicKey {
         kid: "manifest-next",
-        public_key_hex: env!("CLIPPER_MANIFEST_NEXT_PUB_HEX"),
+        public_key_hex: env!("KLYPWISE_MANIFEST_NEXT_PUB_HEX"),
     },
     ManifestPublicKey {
-        kid: "clipper-manifest-dev",
+        kid: "klypwise-manifest-dev",
         public_key_hex: "aaaf48f0cbd01c1f79573f139a5b0401b488ac44e0b103d64dea533b075c997b",
     },
 ];
@@ -397,7 +397,7 @@ mod tests {
                     "component": "yt-dlp",
                     "version": "2026.10.26",
                     "platform": "windows-x86_64",
-                    "url": "https://cdn.clipperhelper.com/yt-dlp.zip",
+                    "url": "https://cdn.klypwise.com/yt-dlp.zip",
                     "size_bytes": 1000,
                     "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d",
                     "archive": "none",
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn test_verify_and_accept_manifest_persists_sequence() {
         let temp_dir = tempfile::TempDir::new().unwrap();
-        let db_path = temp_dir.path().join("clipper.db");
+        let db_path = temp_dir.path().join("klypwise.db");
         let store = crate::store::LocalStore::open(&db_path).unwrap();
 
         let signing_key = SigningKey::from_bytes(&[8u8; 32]);
@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn test_anti_rollback_floor_survives_db_reset() {
         let temp_dir = tempfile::TempDir::new().unwrap();
-        let db_path = temp_dir.path().join("clipper.db");
+        let db_path = temp_dir.path().join("klypwise.db");
         let store = crate::store::LocalStore::open(&db_path).unwrap();
 
         let signing_key = SigningKey::from_bytes(&[9u8; 32]);
@@ -738,7 +738,7 @@ mod tests {
                     "component": "yt-dlp",
                     "version": "2026.10.26",
                     "platform": "windows-x86_64",
-                    "url": "https://cdn.clipperhelper.com/yt-dlp.exe",
+                    "url": "https://cdn.klypwise.com/yt-dlp.exe",
                     "size_bytes": 1000,
                     "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d",
                     "archive": "none",
@@ -751,7 +751,7 @@ mod tests {
                     "component": "qjs",
                     "version": "0.18.0",
                     "platform": "windows-x86_64",
-                    "url": "https://cdn.clipperhelper.com/qjs.exe",
+                    "url": "https://cdn.klypwise.com/qjs.exe",
                     "size_bytes": 500,
                     "sha256": "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7",
                     "archive": "none",
@@ -843,7 +843,7 @@ mod tests {
         #[cfg(not(debug_assertions))]
         {
             let dev_sig = format!(
-                r#"{{"kid":"clipper-manifest-dev","signature":"{}"}}"#,
+                r#"{{"kid":"klypwise-manifest-dev","signature":"{}"}}"#,
                 hex::encode(dev_seed.sign(payload).to_bytes())
             );
             let kids: Vec<&str> = EMBEDDED_MANIFEST_KEYS.iter().map(|k| k.kid).collect();
@@ -859,8 +859,8 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                matches!(err_dev, ManifestError::UnknownKeyId(ref k) if k == "clipper-manifest-dev"),
-                "Release must reject clipper-manifest-dev with UnknownKeyId, got {:?}",
+                matches!(err_dev, ManifestError::UnknownKeyId(ref k) if k == "klypwise-manifest-dev"),
+                "Release must reject klypwise-manifest-dev with UnknownKeyId, got {:?}",
                 err_dev
             );
 
@@ -883,8 +883,8 @@ mod tests {
         let _ = &dev_seed;
 
         // Verify a production `manifest-active` keypair succeeds cleanly (either via injected test
-        // public key matching CLIPPER_TEST_MANIFEST_ACTIVE_PRIV_HEX or an ephemeral pair).
-        if let Ok(priv_hex) = std::env::var("CLIPPER_TEST_MANIFEST_ACTIVE_PRIV_HEX") {
+        // public key matching KLYPWISE_TEST_MANIFEST_ACTIVE_PRIV_HEX or an ephemeral pair).
+        if let Ok(priv_hex) = std::env::var("KLYPWISE_TEST_MANIFEST_ACTIVE_PRIV_HEX") {
             let der = hex::decode(priv_hex.trim()).expect("valid PKCS8 hex");
             assert!(der.len() >= 32);
             let raw_seed: [u8; 32] = der[der.len() - 32..].try_into().expect("32-byte seed");

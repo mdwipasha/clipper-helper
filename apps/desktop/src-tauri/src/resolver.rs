@@ -1052,7 +1052,7 @@ mod tests {
     ) {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let in_use = InUseRegistry::new();
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), in_use.clone());
         (tmp, ws, store, in_use, resolver)
@@ -1089,7 +1089,7 @@ mod tests {
             component: comp.to_string(),
             version: ver.to_string(),
             platform: "windows-x86_64".to_string(),
-            url: "https://cdn.clipperhelper.com/pkg.zip".to_string(),
+            url: "https://cdn.klypwise.com/pkg.zip".to_string(),
             mirrors: vec![],
             size_bytes: zbytes.len() as u64,
             sha256: sha256_bytes(&zbytes),

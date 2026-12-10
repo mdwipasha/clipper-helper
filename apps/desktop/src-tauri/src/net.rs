@@ -126,12 +126,12 @@ pub fn map_reqwest_error(e: reqwest::Error) -> NetError {
 }
 
 /// Primary owned CDN host for official binary and model artifact distribution (SECURITY §11).
-pub const PRIMARY_CDN_HOST: &str = "cdn.clipperhelper.com";
+pub const PRIMARY_CDN_HOST: &str = "cdn.klypwise.com";
 
 /// Allowlisted hosts for manifest and component artifact downloads.
 /// Includes redirect destinations like release-assets.githubusercontent.com.
 const ALLOWED_HOST_SUFFIXES: &[&str] = &[
-    "clipperhelper.com",
+    "klypwise.com",
     "r2.cloudflarestorage.com",
     "github.com",
     "githubusercontent.com",
@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn test_host_allowlist_validation() {
         // Valid official hosts
-        assert!(validate_download_url("https://cdn.clipperhelper.com/yt-dlp.zip").is_ok());
+        assert!(validate_download_url("https://cdn.klypwise.com/yt-dlp.zip").is_ok());
         assert!(
             validate_download_url("https://pub-123.r2.cloudflarestorage.com/model.bin").is_ok()
         );
@@ -276,7 +276,7 @@ mod tests {
 
         // Disallowed external HTTP
         assert!(matches!(
-            validate_download_url("http://cdn.clipperhelper.com/manifest.json").unwrap_err(),
+            validate_download_url("http://cdn.klypwise.com/manifest.json").unwrap_err(),
             NetError::HttpsRequired(_)
         ));
 
@@ -313,8 +313,7 @@ mod tests {
 
         // Legitimate CDN and GitHub assets must still be accepted in release
         assert!(
-            validate_download_url_internal("https://cdn.clipperhelper.com/yt-dlp.zip", false)
-                .is_ok()
+            validate_download_url_internal("https://cdn.klypwise.com/yt-dlp.zip", false).is_ok()
         );
         assert!(validate_download_url_internal(
             "https://release-assets.githubusercontent.com/asset.zip",

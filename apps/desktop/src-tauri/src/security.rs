@@ -1,7 +1,7 @@
 //! Security, path validation, and logging redaction (ARCHITECTURE §4, §9; SECURITY §9, §13).
 //!
 //! Responsibilities:
-//! - Canonicalize and restrict file access strictly within `%LOCALAPPDATA%\ClipperHelper\`.
+//! - Canonicalize and restrict file access strictly within `%LOCALAPPDATA%\Klypwise\`.
 //! - Enforce YouTube URL intake allowlist and extract canonical 11-char video IDs.
 //! - Implement logging redaction to ensure no tokens, query strings, emails, or Windows usernames leak into logs.
 
@@ -134,21 +134,21 @@ static SERIAL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 
 static LICENSE_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:(?:LIC|LICENSE|KEY)-[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+|CH-[A-Z0-9]{4,}-[A-Z0-9]{4,}-[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})*)\b",
+        r"(?i)\b(?:(?:LIC|LICENSE|KEY)-[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+|KW-[A-Z0-9]{4,}-[A-Z0-9]{4,}-[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})*)\b",
     )
     .expect("valid regex")
 });
 
-/// Returns the hardcoded default workspace root directory `%LOCALAPPDATA%\ClipperHelper\` (or `ClipperHelper-Dev` in debug builds).
+/// Returns the hardcoded default workspace root directory `%LOCALAPPDATA%\Klypwise\` (or `Klypwise-Dev` in debug builds).
 pub fn get_default_workspace_root() -> Result<PathBuf, SecurityError> {
     let local_app_data = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("USERPROFILE").map(|u| format!("{}\\AppData\\Local", u)))
         .map_err(|e| SecurityError::RootResolutionFailed(format!("Environment error: {}", e)))?;
 
     #[cfg(debug_assertions)]
-    let app_folder = "ClipperHelper-Dev";
+    let app_folder = "Klypwise-Dev";
     #[cfg(not(debug_assertions))]
-    let app_folder = "ClipperHelper";
+    let app_folder = "Klypwise";
 
     let root = PathBuf::from(local_app_data).join(app_folder);
     Ok(root)
@@ -259,7 +259,7 @@ pub fn is_onedrive_path(path: &Path) -> bool {
     false
 }
 
-pub fn is_valid_or_empty_clipper_dir(path: &Path) -> Result<bool, SecurityError> {
+pub fn is_valid_or_empty_klypwise_dir(path: &Path) -> Result<bool, SecurityError> {
     if !path.exists() {
         return Ok(true);
     }
@@ -279,7 +279,7 @@ pub fn is_valid_or_empty_clipper_dir(path: &Path) -> Result<bool, SecurityError>
     })?;
 
     let mut entry_count = 0;
-    let mut has_clipper_marker = false;
+    let mut has_klypwise_marker = false;
 
     for entry in read_dir {
         let entry = entry.map_err(|e| {
@@ -291,8 +291,8 @@ pub fn is_valid_or_empty_clipper_dir(path: &Path) -> Result<bool, SecurityError>
         })?;
         entry_count += 1;
         let file_name = entry.file_name().to_string_lossy().to_lowercase();
-        if file_name == "clipper.db"
-            || file_name == ".clipperhelper"
+        if file_name == "klypwise.db"
+            || file_name == ".klypwise"
             || file_name == "bootstrap.json"
             || file_name == "bin"
             || file_name == "models"
@@ -300,15 +300,15 @@ pub fn is_valid_or_empty_clipper_dir(path: &Path) -> Result<bool, SecurityError>
             || file_name == "projects"
             || file_name == "logs"
         {
-            has_clipper_marker = true;
+            has_klypwise_marker = true;
         }
     }
 
-    if entry_count == 0 || has_clipper_marker {
+    if entry_count == 0 || has_klypwise_marker {
         Ok(true)
     } else {
         Err(SecurityError::InvalidDataRoot(format!(
-            "Directory '{}' is not empty and is not an existing ClipperHelper data directory",
+            "Directory '{}' is not empty and is not an existing Klypwise data directory",
             path.display()
         )))
     }
@@ -331,7 +331,7 @@ pub fn verify_dir_writable(path: &Path) -> Result<(), SecurityError> {
     };
 
     let probe_file = probe_dir.join(format!(
-        "._clipper_write_probe_{}_{}.tmp",
+        "._klypwise_write_probe_{}_{}.tmp",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -384,7 +384,7 @@ impl DataRoot {
             )));
         }
 
-        is_valid_or_empty_clipper_dir(path)?;
+        is_valid_or_empty_klypwise_dir(path)?;
         verify_dir_writable(path)?;
 
         let is_onedrive = is_onedrive_path(path);
@@ -478,7 +478,7 @@ impl DataRoot {
     pub fn resolve_active() -> Result<Self, SecurityError> {
         #[cfg(any(debug_assertions, test))]
         {
-            if let Ok(override_path) = std::env::var("CLIPPER_WORKSPACE_ROOT") {
+            if let Ok(override_path) = std::env::var("KLYPWISE_WORKSPACE_ROOT") {
                 let trimmed = override_path.trim();
                 if !trimmed.is_empty() {
                     let p = PathBuf::from(trimmed);
@@ -539,12 +539,12 @@ pub fn check_free_space_at(path: &Path, required_bytes: u64) -> Result<(), Secur
 
 /// Asserts that a workspace root is permitted to be reset by dev commands.
 ///
-/// Refuses to run unless the root's final path component is exactly `ClipperHelper-Dev`.
+/// Refuses to run unless the root's final path component is exactly `Klypwise-Dev`.
 pub fn assert_can_reset_dev_workspace(root: &Path) -> Result<(), SecurityError> {
     let final_component = root.file_name().and_then(|n| n.to_str());
-    if final_component != Some("ClipperHelper-Dev") {
+    if final_component != Some("Klypwise-Dev") {
         return Err(SecurityError::RootResolutionFailed(format!(
-            "Reset Dev Workspace is forbidden: final path component must be exactly 'ClipperHelper-Dev', got {:?}",
+            "Reset Dev Workspace is forbidden: final path component must be exactly 'Klypwise-Dev', got {:?}",
             final_component
         )));
     }
@@ -1322,7 +1322,7 @@ mod tests {
 
     #[test]
     fn test_rejects_path_traversal() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let traversal_paths = [
             "cache/../secret.txt",
             "projects/../../Windows/System32",
@@ -1341,7 +1341,7 @@ mod tests {
 
     #[test]
     fn test_rejects_absolute_and_unc_paths() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let invalid = [
             r"C:\Windows\System32\calc.exe",
             r"/etc/passwd",
@@ -1362,7 +1362,7 @@ mod tests {
 
     #[test]
     fn test_rejects_ntfs_alternate_data_streams() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let ads_paths = [
             "cache/download.mp4::$DATA",
             "cache/file:hidden_stream",
@@ -1380,7 +1380,7 @@ mod tests {
 
     #[test]
     fn test_rejects_reserved_device_names() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let devices = [
             "cache/CON",
             "cache/con.txt",
@@ -1401,7 +1401,7 @@ mod tests {
 
     #[test]
     fn test_rejects_trailing_dots_and_spaces() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let trailing = [
             "cache/download.mp4.",
             "cache/download.mp4 ",
@@ -1417,7 +1417,7 @@ mod tests {
 
     #[test]
     fn test_rejects_short_8_3_names() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let short_names = [
             "cache/PROGRA~1/file.mp4",
             "projects/CLIPPE~2.DAT",
@@ -1432,7 +1432,7 @@ mod tests {
 
     #[test]
     fn test_rejects_over_long_paths() {
-        let root = PathBuf::from(r"C:\AppData\Local\ClipperHelper");
+        let root = PathBuf::from(r"C:\AppData\Local\Klypwise");
         let long_path = format!("cache/{}", "a".repeat(260));
         let err = resolve_workspace_path_with_root(&root, &long_path).unwrap_err();
         assert!(matches!(err, SecurityError::PathTooLong(_)));
@@ -1491,7 +1491,7 @@ mod tests {
 
         // Windows username in path
         let win_path =
-            r"Error loading file from C:\Users\MyUsername\AppData\Local\ClipperHelper\log.txt";
+            r"Error loading file from C:\Users\MyUsername\AppData\Local\Klypwise\log.txt";
         let redacted_path = redact_sensitive_text(win_path);
         assert!(!redacted_path.contains("MyUsername"));
         assert!(redacted_path.contains("%USERPROFILE%"));
@@ -1503,7 +1503,7 @@ mod tests {
             r"path=D:\temp\budi.clipper\clip.mp4 ",
             r"MachineGuid=12345678-1234-1234-1234-123456789abc ",
             r"SerialNumber=SN99887766 ",
-            r"license=CH-ABCD-EFGH-IJKL ",
+            r"license=KW-ABCD-EFGH-IJKL ",
             r"api_key=super_secret_key_99 ",
             r"email=budi.clipper@example.co.id ",
             r"version=0.1.0"
@@ -1518,7 +1518,7 @@ mod tests {
             "2001:0db8",
             "12345678-1234-1234-1234-123456789abc",
             "SN99887766",
-            "CH-ABCD-EFGH-IJKL",
+            "KW-ABCD-EFGH-IJKL",
             "super_secret_key_99",
             "@",
         ] {
@@ -1529,11 +1529,11 @@ mod tests {
                 clean
             );
         }
-        // Keep harmless 3-part app version intact and keep report ID CH-XXXX-XXXX intact
+        // Keep harmless 3-part app version intact and keep report ID KW-XXXX-XXXX intact
         assert!(clean.contains("version=0.1.0"));
         assert_eq!(
-            redact_sensitive_text("Report ID CH-7A9C-41F2"),
-            "Report ID CH-7A9C-41F2"
+            redact_sensitive_text("Report ID KW-7A9C-41F2"),
+            "Report ID KW-7A9C-41F2"
         );
     }
 
@@ -1737,11 +1737,11 @@ mod tests {
     #[test]
     fn test_assert_can_reset_dev_workspace() {
         // Valid dev workspace root
-        let valid = PathBuf::from(r"C:\Users\test\AppData\Local\ClipperHelper-Dev");
+        let valid = PathBuf::from(r"C:\Users\test\AppData\Local\Klypwise-Dev");
         assert!(assert_can_reset_dev_workspace(&valid).is_ok());
 
         // Release workspace root must be refused
-        let release = PathBuf::from(r"C:\Users\test\AppData\Local\ClipperHelper");
+        let release = PathBuf::from(r"C:\Users\test\AppData\Local\Klypwise");
         assert!(assert_can_reset_dev_workspace(&release).is_err());
 
         // Arbitrary directory must be refused
@@ -1749,11 +1749,11 @@ mod tests {
         assert!(assert_can_reset_dev_workspace(&other).is_err());
 
         // Subdirectory of dev workspace root must be refused
-        let sub = PathBuf::from(r"C:\Users\test\AppData\Local\ClipperHelper-Dev\cache");
+        let sub = PathBuf::from(r"C:\Users\test\AppData\Local\Klypwise-Dev\cache");
         assert!(assert_can_reset_dev_workspace(&sub).is_err());
 
         // Exact match required: lowercase/variation must be refused
-        let lower = PathBuf::from(r"C:\Users\test\AppData\Local\clipperhelper-dev");
+        let lower = PathBuf::from(r"C:\Users\test\AppData\Local\klypwise-dev");
         assert!(assert_can_reset_dev_workspace(&lower).is_err());
     }
 
@@ -1796,8 +1796,8 @@ mod tests {
         let valid_res = DataRoot::validate(&test_dir);
         assert!(valid_res.is_ok(), "Empty directory must be accepted");
 
-        // 5. Existing ClipperHelper directory with marker accepted
-        let marker_file = test_dir.join("clipper.db");
+        // 5. Existing Klypwise directory with marker accepted
+        let marker_file = test_dir.join("klypwise.db");
         fs::write(&marker_file, b"sqlite header").unwrap();
         assert!(DataRoot::validate(&test_dir).is_ok());
 
@@ -1816,10 +1816,10 @@ mod tests {
 
     #[test]
     fn test_dataroot_onedrive_detection() {
-        let onedrive_path = Path::new(r"C:\Users\User\OneDrive\Documents\ClipperHelper");
+        let onedrive_path = Path::new(r"C:\Users\User\OneDrive\Documents\Klypwise");
         assert!(is_onedrive_path(onedrive_path));
 
-        let local_path = Path::new(r"C:\Users\User\AppData\Local\ClipperHelper");
+        let local_path = Path::new(r"C:\Users\User\AppData\Local\Klypwise");
         assert!(!is_onedrive_path(local_path));
     }
 
@@ -1859,7 +1859,7 @@ mod tests {
         fs::write(&sentinel, b"important user data").unwrap();
 
         // Point bootstrap.json to an absent drive or invalid non-existent drive letter (Z:\)
-        let absent = PathBuf::from(r"Q:\MissingClipperDrive\ClipperHelper");
+        let absent = PathBuf::from(r"Q:\MissingKlypwiseDrive\Klypwise");
         DataRoot::write_bootstrap(&default_root, &absent).unwrap();
 
         let err = DataRoot::resolve_active_with_default_root(&default_root)
@@ -1868,7 +1868,7 @@ mod tests {
             SecurityError::ConfiguredDataRootUnreachable {
                 target_redacted, ..
             } => {
-                assert!(target_redacted.contains("MissingClipperDrive"));
+                assert!(target_redacted.contains("MissingKlypwiseDrive"));
             }
             other => panic!("Expected ConfiguredDataRootUnreachable, got {:?}", other),
         }

@@ -1,7 +1,7 @@
 use std::fs;
 
-use clipper_helper_desktop_lib::security::{self, ensure_workspace_with_root, SecurityError};
-use clipper_helper_desktop_lib::store::LocalStore;
+use klypwise_desktop_lib::security::{self, ensure_workspace_with_root, SecurityError};
+use klypwise_desktop_lib::store::LocalStore;
 
 #[cfg(debug_assertions)]
 #[test]
@@ -16,7 +16,7 @@ fn test_startup_from_non_existent_root_creates_workspace_and_initializes_db() {
     );
 
     // Set environment override for test
-    std::env::set_var("CLIPPER_WORKSPACE_ROOT", &test_dir);
+    std::env::set_var("KLYPWISE_WORKSPACE_ROOT", &test_dir);
 
     // Step 1: ensure_workspace creates root and subdirectories
     let ensured_root = security::ensure_workspace().expect("ensure_workspace failed");
@@ -27,8 +27,8 @@ fn test_startup_from_non_existent_root_creates_workspace_and_initializes_db() {
         assert!(p.is_dir(), "Expected subdir {:?} to be a directory", p);
     }
 
-    // Step 2: Open LocalStore at clipper.db and verify user_version
-    let db_path = ensured_root.join("clipper.db");
+    // Step 2: Open LocalStore at klypwise.db and verify user_version
+    let db_path = ensured_root.join("klypwise.db");
     assert!(!db_path.exists(), "DB file should not exist yet");
 
     let store = LocalStore::open(&db_path).expect("failed to open LocalStore");
@@ -39,12 +39,12 @@ fn test_startup_from_non_existent_root_creates_workspace_and_initializes_db() {
         .expect("failed to read schema version");
     assert_eq!(
         version,
-        clipper_helper_desktop_lib::store::CURRENT_SCHEMA_VERSION,
+        klypwise_desktop_lib::store::CURRENT_SCHEMA_VERSION,
         "Schema version must be migrated to current version"
     );
 
     // Clean up
-    std::env::remove_var("CLIPPER_WORKSPACE_ROOT");
+    std::env::remove_var("KLYPWISE_WORKSPACE_ROOT");
     let _ = fs::remove_dir_all(&test_dir);
 }
 
@@ -135,7 +135,7 @@ fn test_startup_explicit_root_creates_workspace_and_initializes_db() {
         assert!(ensured_root.join(sub).is_dir());
     }
 
-    let db_path = ensured_root.join("clipper.db");
+    let db_path = ensured_root.join("klypwise.db");
     let store = LocalStore::open(&db_path).expect("failed to open LocalStore");
     assert!(db_path.exists());
     assert!(store.schema_version().expect("schema version") >= 1);
@@ -173,7 +173,7 @@ fn test_node_discovery_exists_only_under_debug_assertions() {
     for (name, src) in prod_modules {
         for forbidden in [
             "find_node_executable",
-            "CLIPPER_DEV_NODE_PATH",
+            "KLYPWISE_DEV_NODE_PATH",
             "fnm_multishells",
             "NVM_HOME",
             "NVM_SYMLINK",

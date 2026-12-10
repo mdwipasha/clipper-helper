@@ -1,7 +1,7 @@
 //! Test harness executing production supervisor code (`spawn_streaming`)
 //! for the abrupt termination / orphan-process verification test.
 
-use clipper_helper_desktop::sidecars::{create_component_spec, SidecarSupervisor};
+use klypwise_desktop::sidecars::{create_component_spec, SidecarSupervisor};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ async fn main() {
         std::process::exit(1);
     }
     let fake_sidecar = PathBuf::from(&args[1]);
-    let ws_root = std::env::temp_dir().join(format!("clipper-harness-{}", std::process::id()));
+    let ws_root = std::env::temp_dir().join(format!("klypwise-harness-{}", std::process::id()));
 
     let supervisor = SidecarSupervisor::new();
     let spec = match create_component_spec(

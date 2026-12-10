@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ClipperHelper",
+  "productName": "Klypwise",
   "version": "0.1.0-beta.1",
-  "identifier": "com.clipperhelper.app",
+  "identifier": "com.klypwise.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -17,16 +17,16 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$LOCALAPPDATA/ClipperHelper/cache/**",
-          "$LOCALAPPDATA/ClipperHelper/projects/**",
-          "$LOCALAPPDATA/ClipperHelper-Dev/cache/**",
-          "$LOCALAPPDATA/ClipperHelper-Dev/projects/**"
+          "$LOCALAPPDATA/Klypwise/cache/**",
+          "$LOCALAPPDATA/Klypwise/projects/**",
+          "$LOCALAPPDATA/Klypwise-Dev/cache/**",
+          "$LOCALAPPDATA/Klypwise-Dev/projects/**"
         ]
       }
     },
     "windows": [
       {
-        "title": "ClipperHelper",
+        "title": "Klypwise",
         "width": 1280,
         "height": 800,
         "resizable": true,
@@ -37,8 +37,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "publisher": "ClipperHelper",
-    "copyright": "Copyright (c) 2026 ClipperHelper Contributors",
+    "publisher": "Klypwise",
+    "copyright": "Copyright (c) 2026 Klypwise Contributors",
     "category": "Video",
     "shortDescription": "YouTube VOD to vertical 9:16 clip helper",
     "longDescription": "Desktop tool that turns YouTube livestream VODs into vertical 9:16 clips with local Whisper captions and hardware-accelerated export.",
@@ -58,6 +58,9 @@
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "installer/nsis-hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/nsis-header.bmp",
+        "sidebarImage": "installer/nsis-sidebar.bmp",
         "compression": "lzma",
         "displayLanguageSelector": false
       }

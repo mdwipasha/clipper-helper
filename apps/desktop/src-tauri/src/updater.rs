@@ -666,7 +666,7 @@ mod tests {
         std::fs::write(&manifest_file, &manifest_bytes).unwrap();
         std::fs::write(&sig_file, sig_bytes).unwrap();
 
-        let store = crate::store::LocalStore::open(&ws_root.join("clipper.db")).unwrap();
+        let store = crate::store::LocalStore::open(&ws_root.join("klypwise.db")).unwrap();
 
         // In release builds, public validate_download_url refuses plain HTTP loopback URLs.
         #[cfg(not(debug_assertions))]
@@ -745,7 +745,7 @@ mod tests {
     async fn test_release_profile_offline_first_launch_bundled_components_ready() {
         let tmp = tempfile::TempDir::new().unwrap();
         let ws_root = crate::security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = crate::store::LocalStore::open(&ws_root.join("clipper.db")).unwrap();
+        let store = crate::store::LocalStore::open(&ws_root.join("klypwise.db")).unwrap();
         let in_use = InUseRegistry::new();
 
         // Populate bundled seed directory inside simulated install root (with zero network access)

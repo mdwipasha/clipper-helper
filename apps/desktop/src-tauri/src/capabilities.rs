@@ -764,7 +764,7 @@ pub fn verify_yt_dlp_output(
     }
 }
 
-/// Evaluates QuickJS script output from `qjs -e "print('clipper-qjs-ok', 1 + 2)"`.
+/// Evaluates QuickJS script output from `qjs -e "print('klypwise-qjs-ok', 1 + 2)"`.
 pub fn verify_qjs_output(
     eval_stdout: &str,
     version_stdout: Option<&str>,
@@ -786,9 +786,9 @@ pub fn verify_qjs_output(
     });
 
     let mut findings = Vec::new();
-    if eval_clean != "clipper-qjs-ok 3" {
+    if eval_clean != "klypwise-qjs-ok 3" {
         findings.push(format!(
-            "qjs trivial script evaluation returned '{}', expected 'clipper-qjs-ok 3'",
+            "qjs trivial script evaluation returned '{}', expected 'klypwise-qjs-ok 3'",
             eval_clean
         ));
     }
@@ -937,7 +937,7 @@ pub async fn verify_installed_component_capabilities(
                 supervisor,
                 "qjs",
                 &bin,
-                &["-e", "print('clipper-qjs-ok', 1 + 2)"],
+                &["-e", "print('klypwise-qjs-ok', 1 + 2)"],
                 workspace_root,
             )
             .await?;

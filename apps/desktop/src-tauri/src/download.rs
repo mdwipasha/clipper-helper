@@ -1387,7 +1387,7 @@ pub(crate) mod tests {
     async fn test_download_stage_fake_sidecar_success_cache_hit_403_errors_and_disk_low() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
         let proj = sample_project();
@@ -1433,9 +1433,9 @@ pub(crate) mod tests {
         let progress_count = Arc::new(Mutex::new(0usize));
         let pc_clone = progress_count.clone();
         let env_ok = vec![
-            ("CLIPPER_FAKE_YTDLP_SCENARIO".into(), "success".into()),
-            ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
-            ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+            ("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), "success".into()),
+            ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
+            ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
         ];
         let out = run_download_stage_with_env(
             &ws,
@@ -1501,15 +1501,15 @@ pub(crate) mod tests {
         let marker = tmp.path().join("403.marker");
         let env_403_retry = vec![
             (
-                "CLIPPER_FAKE_YTDLP_SCENARIO".into(),
+                "KLYPWISE_FAKE_YTDLP_SCENARIO".into(),
                 "403_then_success".into(),
             ),
             (
-                "CLIPPER_FAKE_403_MARKER".into(),
+                "KLYPWISE_FAKE_403_MARKER".into(),
                 marker.to_string_lossy().to_string(),
             ),
-            ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
-            ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+            ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
+            ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
         ];
         let p403 = run_download_stage_with_env(
             &ws,
@@ -1540,7 +1540,7 @@ pub(crate) mod tests {
             ("disconnect", "E_NET_OFFLINE"),
             ("flood", "E_YT_EXTRACT_FAILED"),
         ] {
-            let env_err = vec![("CLIPPER_FAKE_YTDLP_SCENARIO".into(), scenario.into())];
+            let env_err = vec![("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), scenario.into())];
             let err = run_download_stage_with_env(
                 &ws,
                 &store,
@@ -1566,9 +1566,9 @@ pub(crate) mod tests {
         // 5. Invalid UTF-8 & slow start still parse progress & succeed
         for scenario in ["invalid_utf8", "slow_start"] {
             let env_ok2 = vec![
-                ("CLIPPER_FAKE_YTDLP_SCENARIO".into(), scenario.into()),
-                ("CLIPPER_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
-                ("CLIPPER_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
+                ("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), scenario.into()),
+                ("KLYPWISE_FAKE_FFPROBE_SCENARIO".into(), "avc1".into()),
+                ("KLYPWISE_FAKE_FFPROBE_DURATION".into(), "70.0".into()),
             ];
             let ok2 = run_download_stage_with_env(
                 &ws,
@@ -1597,7 +1597,7 @@ pub(crate) mod tests {
     async fn test_download_cancel_kills_process_tree_and_cleans_temp_dir() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
         let proj = sample_project();
@@ -1609,7 +1609,7 @@ pub(crate) mod tests {
             tok_cancel.cancel();
         });
 
-        let env_tree = vec![("CLIPPER_FAKE_YTDLP_SCENARIO".into(), "tree_child".into())];
+        let env_tree = vec![("KLYPWISE_FAKE_YTDLP_SCENARIO".into(), "tree_child".into())];
         let err = run_download_stage_with_env(
             &ws,
             &store,
@@ -1638,15 +1638,15 @@ pub(crate) mod tests {
 
     /// Local-only live 30 s range download test against `https://youtu.be/WufkeDaJisQ`.
     /// Run manually with:
-    /// `$env:CLIPPER_LIVE_YT_TEST="1"; cargo test --lib download::tests::test_local_live_range_download_and_ffprobe -- --ignored --nocapture`
+    /// `$env:KLYPWISE_LIVE_YT_TEST="1"; cargo test --lib download::tests::test_local_live_range_download_and_ffprobe -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn test_local_live_range_download_and_ffprobe() {
-        if std::env::var("CLIPPER_LIVE_YT_TEST").ok().as_deref() != Some("1") {
+        if std::env::var("KLYPWISE_LIVE_YT_TEST").ok().as_deref() != Some("1") {
             return;
         }
         let ws = security::ensure_workspace().expect("ensure workspace");
-        let store = LocalStore::open(&ws.join("clipper.db")).expect("open store");
+        let store = LocalStore::open(&ws.join("klypwise.db")).expect("open store");
         let resolver = ComponentResolver::new(ws.clone(), store.clone(), InUseRegistry::new());
         let parsed = url_intake::parse_youtube_url("https://youtu.be/WufkeDaJisQ").unwrap();
         let tok = CancellationToken::new();

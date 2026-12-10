@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-clipper-helper-desktop = { package = "clipper-helper-desktop", path = "../.." }
+klypwise-desktop = { package = "klypwise-desktop", path = "../.." }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time"] }

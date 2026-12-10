@@ -2,7 +2,7 @@
 //!
 //! Usage: fake-sidecar --mode <mode> [args...]
 //! OR role-dispatched via production yt-dlp/ffmpeg/ffprobe CLI flags when
-//! `CLIPPER_FAKE_SCENARIO` is configured in the child environment.
+//! `KLYPWISE_FAKE_SCENARIO` is configured in the child environment.
 
 use std::env;
 use std::io::Write;
@@ -14,7 +14,7 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
 }
 
 fn handle_ytdlp_probe(args: &[String]) {
-    let scenario = env::var("CLIPPER_FAKE_PROBE_SCENARIO").unwrap_or_else(|_| "fresh".to_string());
+    let scenario = env::var("KLYPWISE_FAKE_PROBE_SCENARIO").unwrap_or_else(|_| "fresh".to_string());
     let video_id = args
         .last()
         .and_then(|u| u.rsplit('=').next())
@@ -46,7 +46,7 @@ fn write_dummy_media(out_arg: &str) {
 
 fn handle_ytdlp_download(args: &[String]) {
     let scenario =
-        env::var("CLIPPER_FAKE_YTDLP_SCENARIO").unwrap_or_else(|_| "success".to_string());
+        env::var("KLYPWISE_FAKE_YTDLP_SCENARIO").unwrap_or_else(|_| "success".to_string());
     let out_arg = arg_value(args, "-o").unwrap_or_else(|| "out.mp4".to_string());
 
     match scenario.as_str() {
@@ -67,7 +67,7 @@ fn handle_ytdlp_download(args: &[String]) {
             write_dummy_media(&out_arg);
         }
         "403_then_success" => {
-            let marker = env::var("CLIPPER_FAKE_403_MARKER")
+            let marker = env::var("KLYPWISE_FAKE_403_MARKER")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from(&out_arg).with_extension("403marker"));
             if !marker.exists() {
@@ -154,8 +154,9 @@ fn handle_ytdlp_download(args: &[String]) {
 }
 
 fn handle_ffprobe(args: &[String]) {
-    let scenario = env::var("CLIPPER_FAKE_FFPROBE_SCENARIO").unwrap_or_else(|_| "avc1".to_string());
-    let dur = env::var("CLIPPER_FAKE_FFPROBE_DURATION").unwrap_or_else(|_| "70.0".to_string());
+    let scenario =
+        env::var("KLYPWISE_FAKE_FFPROBE_SCENARIO").unwrap_or_else(|_| "avc1".to_string());
+    let dur = env::var("KLYPWISE_FAKE_FFPROBE_DURATION").unwrap_or_else(|_| "70.0".to_string());
     let target = args.last().map(String::as_str).unwrap_or("");
     let avc1_json = format!(
         r#"{{"streams":[{{"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"60/1","r_frame_rate":"60/1"}},{{"codec_type":"audio","codec_name":"aac","sample_rate":"48000"}}],"format":{{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"{}","size":"7340032"}}}}"#,
@@ -222,11 +223,11 @@ fn handle_ffprobe(args: &[String]) {
 }
 
 fn handle_ffmpeg_proxy(args: &[String]) {
-    let scenario = env::var("CLIPPER_FAKE_EXPORT_SCENARIO")
-        .or_else(|_| env::var("CLIPPER_FAKE_FFMPEG_SCENARIO"))
+    let scenario = env::var("KLYPWISE_FAKE_EXPORT_SCENARIO")
+        .or_else(|_| env::var("KLYPWISE_FAKE_FFMPEG_SCENARIO"))
         .unwrap_or_else(|_| "success".to_string());
     let encoder = arg_value(args, "-c:v").unwrap_or_default();
-    let fail_encoder = env::var("CLIPPER_FAKE_FAIL_ENCODER").unwrap_or_default();
+    let fail_encoder = env::var("KLYPWISE_FAKE_FAIL_ENCODER").unwrap_or_default();
     let encoder_matches_fail =
         !fail_encoder.is_empty() && fail_encoder.split(',').any(|e| e.trim() == encoder);
 
@@ -288,7 +289,7 @@ fn handle_ffmpeg_proxy(args: &[String]) {
         .cloned()
         .unwrap_or_else(|| "proxy.mp4".to_string());
     let mut out = std::io::stdout().lock();
-    let steps: &[u64] = if env::var("CLIPPER_FAKE_EXPORT_SCENARIO").is_ok() {
+    let steps: &[u64] = if env::var("KLYPWISE_FAKE_EXPORT_SCENARIO").is_ok() {
         &[5_000_000u64, 10_000_000, 15_000_000]
     } else {
         &[20_000_000u64, 45_000_000, 70_000_000]
@@ -310,7 +311,7 @@ fn handle_ffmpeg_proxy(args: &[String]) {
 
 fn handle_ffmpeg_thumbnails(args: &[String]) {
     let scenario =
-        env::var("CLIPPER_FAKE_THUMBS_SCENARIO").unwrap_or_else(|_| "success".to_string());
+        env::var("KLYPWISE_FAKE_THUMBS_SCENARIO").unwrap_or_else(|_| "success".to_string());
     if scenario == "fail" {
         eprintln!("Error opening thumbnail output");
         std::process::exit(1);
@@ -340,7 +341,7 @@ fn handle_ffmpeg_thumbnails(args: &[String]) {
 
 fn handle_ffmpeg_extract_audio(args: &[String]) {
     let scenario =
-        env::var("CLIPPER_FAKE_EXTRACT_SCENARIO").unwrap_or_else(|_| "success".to_string());
+        env::var("KLYPWISE_FAKE_EXTRACT_SCENARIO").unwrap_or_else(|_| "success".to_string());
     if scenario == "fail" {
         eprintln!("ffmpeg: error decoding audio stream");
         std::process::exit(1);
@@ -363,7 +364,7 @@ fn handle_ffmpeg_extract_audio(args: &[String]) {
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tag = env::var("CLIPPER_FAKE_WAV_TAG").unwrap_or_else(|_| "default".to_string());
+    let tag = env::var("KLYPWISE_FAKE_WAV_TAG").unwrap_or_else(|_| "default".to_string());
     let mut wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
     wav.extend_from_slice(tag.as_bytes());
     let _ = std::fs::write(p, wav);
@@ -371,7 +372,7 @@ fn handle_ffmpeg_extract_audio(args: &[String]) {
 
 fn handle_whisper_cli(args: &[String]) {
     let scenario =
-        env::var("CLIPPER_FAKE_WHISPER_SCENARIO").unwrap_or_else(|_| "success".to_string());
+        env::var("KLYPWISE_FAKE_WHISPER_SCENARIO").unwrap_or_else(|_| "success".to_string());
     let out_prefix = arg_value(args, "-of").unwrap_or_else(|| "seg_0_whisper".to_string());
     let json_path = PathBuf::from(format!("{}.json", out_prefix));
 
@@ -404,7 +405,7 @@ fn handle_whisper_cli(args: &[String]) {
             let _ = std::fs::write(&json_path, b"{not valid json");
         }
         "slow" => {
-            let delay_ms: u64 = env::var("CLIPPER_FAKE_WHISPER_DELAY_MS")
+            let delay_ms: u64 = env::var("KLYPWISE_FAKE_WHISPER_DELAY_MS")
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(60);

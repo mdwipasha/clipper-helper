@@ -18,12 +18,12 @@ use sha2::{Digest, Sha256};
 
 use crate::capabilities::CapabilityReport;
 
-/// Default build-time bundled component list (configured via `CLIPPER_BUNDLED_COMPONENTS`).
-pub const BUILT_BUNDLED_COMPONENTS_CSV: &str = env!("CLIPPER_BUNDLED_COMPONENTS");
+/// Default build-time bundled component list (configured via `KLYPWISE_BUNDLED_COMPONENTS`).
+pub const BUILT_BUNDLED_COMPONENTS_CSV: &str = env!("KLYPWISE_BUNDLED_COMPONENTS");
 
 /// Runtime toggle for background startup manifest polling (disabled until release channel is live).
 pub const AUTO_COMPONENT_UPDATE_CHECK: bool = matches!(
-    env!("CLIPPER_AUTO_COMPONENT_UPDATE_CHECK").as_bytes(),
+    env!("KLYPWISE_AUTO_COMPONENT_UPDATE_CHECK").as_bytes(),
     b"true"
 );
 
@@ -88,7 +88,7 @@ pub struct BundledCapCacheRecord {
 static PARSED_EMBEDDED: LazyLock<BundledComponentsManifest> = LazyLock::new(|| {
     serde_json::from_str(EMBEDDED_BUNDLED_MANIFEST_JSON).unwrap_or(BundledComponentsManifest {
         schema: 1,
-        build_id: env!("CLIPPER_BUILD_ID").to_string(),
+        build_id: env!("KLYPWISE_BUILD_ID").to_string(),
         bundled_config: Vec::new(),
         components: Vec::new(),
     })
@@ -102,11 +102,11 @@ pub fn register_process_resource_base_dir(dir: PathBuf) {
 }
 
 /// Resolves the bundled resource root:
-/// 1) `CLIPPER_BUNDLED_RESOURCES_DIR` env override (tests/smoke verification)
+/// 1) `KLYPWISE_BUNDLED_RESOURCES_DIR` env override (tests/smoke verification)
 /// 2) Registered Tauri resource base dir (`<install_dir>`)
 /// 3) Executable directory if `resources/components` or `resources/models` exists nearby.
 pub fn resolve_process_resource_base_dir() -> Option<PathBuf> {
-    if let Some(env_dir) = std::env::var_os("CLIPPER_BUNDLED_RESOURCES_DIR") {
+    if let Some(env_dir) = std::env::var_os("KLYPWISE_BUNDLED_RESOURCES_DIR") {
         let p = PathBuf::from(env_dir);
         if !p.as_os_str().is_empty() && p.is_dir() {
             return Some(p);

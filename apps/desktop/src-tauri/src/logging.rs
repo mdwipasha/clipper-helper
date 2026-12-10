@@ -24,7 +24,7 @@ pub const LOG_RETENTION_SECS: u64 = LOG_RETENTION_DAYS * 86_400;
 pub const LOG_MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024; // 20 MB
 pub const LOG_MAX_SINGLE_FILE_BYTES: u64 = 4 * 1024 * 1024; // Rotate every 4 MB
 pub const REPORT_MAX_LOG_LINES: usize = 80;
-pub const DEBUG_LOG_FILTER_ENV: &str = "CLIPPER_LOG";
+pub const DEBUG_LOG_FILTER_ENV: &str = "KLYPWISE_LOG";
 
 #[cfg(debug_assertions)]
 fn parse_level_filter(raw: &str) -> Option<LevelFilter> {
@@ -40,9 +40,9 @@ fn parse_level_filter(raw: &str) -> Option<LevelFilter> {
 }
 
 /// Builds the default structured tracing filter:
-/// - `info` for our crates (`clipper_helper_desktop`, `clipper_helper_desktop_lib`)
+/// - `info` for our crates (`klypwise_desktop`, `klypwise_desktop_lib`)
 /// - `warn` for dependencies (`hyper`, `hyper_util`, `reqwest`, `tao`, `wry`, `tokio`, default)
-/// - `TRACE` / `DEBUG` enabled ONLY via `CLIPPER_LOG` env var in debug builds.
+/// - `TRACE` / `DEBUG` enabled ONLY via `KLYPWISE_LOG` env var in debug builds.
 pub fn build_log_targets(debug_override_env: Option<&str>) -> Targets {
     let targets = Targets::new()
         .with_default(LevelFilter::WARN)
@@ -52,8 +52,8 @@ pub fn build_log_targets(debug_override_env: Option<&str>) -> Targets {
         .with_target("tao", LevelFilter::WARN)
         .with_target("wry", LevelFilter::WARN)
         .with_target("tokio", LevelFilter::WARN)
-        .with_target("clipper_helper_desktop_lib", LevelFilter::INFO)
-        .with_target("clipper_helper_desktop", LevelFilter::INFO);
+        .with_target("klypwise_desktop_lib", LevelFilter::INFO)
+        .with_target("klypwise_desktop", LevelFilter::INFO);
 
     #[cfg(debug_assertions)]
     let targets = {
@@ -63,8 +63,8 @@ pub fn build_log_targets(debug_override_env: Option<&str>) -> Targets {
             if !trimmed.is_empty() {
                 if let Some(lvl) = parse_level_filter(trimmed) {
                     targets = targets
-                        .with_target("clipper_helper_desktop_lib", lvl)
-                        .with_target("clipper_helper_desktop", lvl);
+                        .with_target("klypwise_desktop_lib", lvl)
+                        .with_target("klypwise_desktop", lvl);
                 } else {
                     for part in trimmed.split(',') {
                         let p = part.trim();
@@ -88,7 +88,7 @@ pub fn build_log_targets(debug_override_env: Option<&str>) -> Targets {
     targets
 }
 
-/// Convenience wrapper reading `CLIPPER_LOG` in debug builds only.
+/// Convenience wrapper reading `KLYPWISE_LOG` in debug builds only.
 pub fn build_runtime_log_targets() -> Targets {
     #[cfg(debug_assertions)]
     {
@@ -138,7 +138,7 @@ impl RotatingFileSink {
         fs::create_dir_all(logs_dir)?;
         prune_old_logs(logs_dir, max_total_bytes, max_age_secs);
 
-        let current_path = logs_dir.join("clipper.log");
+        let current_path = logs_dir.join("klypwise.log");
         let existing_len = fs::metadata(&current_path).map(|m| m.len()).unwrap_or(0);
         let file = OpenOptions::new()
             .create(true)
@@ -182,7 +182,7 @@ impl RotatingFileSink {
             .as_millis();
         let archived = self
             .logs_dir
-            .join(format!("clipper-{}-{}.log", ts, self.rotation_seq));
+            .join(format!("klypwise-{}-{}.log", ts, self.rotation_seq));
         if self.current_path.exists() {
             fs::rename(&self.current_path, &archived)?;
         }
@@ -229,7 +229,7 @@ pub fn prune_old_logs(logs_dir: &Path, max_total_bytes: u64, max_age_secs: u64) 
         let modified = meta.modified().unwrap_or(now);
         let len = meta.len();
 
-        let is_active = path.file_name().and_then(|n| n.to_str()) == Some("clipper.log");
+        let is_active = path.file_name().and_then(|n| n.to_str()) == Some("klypwise.log");
         if !is_active {
             if let Some(cut) = cutoff {
                 if modified < cut {
@@ -249,7 +249,7 @@ pub fn prune_old_logs(logs_dir: &Path, max_total_bytes: u64, max_age_secs: u64) 
         if total_size <= max_total_bytes {
             break;
         }
-        if path.file_name().and_then(|n| n.to_str()) == Some("clipper.log") {
+        if path.file_name().and_then(|n| n.to_str()) == Some("klypwise.log") {
             continue;
         }
         if fs::remove_file(&path).is_ok() {
@@ -436,7 +436,7 @@ pub fn is_report_eligible_log_line(line: &str) -> bool {
     };
     match level {
         "ERROR" | "WARN" => true,
-        "INFO" => target.starts_with("clipper_helper_desktop"),
+        "INFO" => target.starts_with("klypwise_desktop"),
         _ => false,
     }
 }
@@ -566,11 +566,10 @@ mod tests {
     #[test]
     fn test_default_log_filter_allows_our_info_and_blocks_dependency_info() {
         let default_targets = build_log_targets(None);
-        assert!(default_targets
-            .would_enable("clipper_helper_desktop_lib::probe", &tracing::Level::INFO));
-        assert!(default_targets.would_enable("clipper_helper_desktop", &tracing::Level::INFO));
-        assert!(!default_targets.would_enable("clipper_helper_desktop_lib", &tracing::Level::DEBUG));
-        assert!(!default_targets.would_enable("clipper_helper_desktop_lib", &tracing::Level::TRACE));
+        assert!(default_targets.would_enable("klypwise_desktop_lib::probe", &tracing::Level::INFO));
+        assert!(default_targets.would_enable("klypwise_desktop", &tracing::Level::INFO));
+        assert!(!default_targets.would_enable("klypwise_desktop_lib", &tracing::Level::DEBUG));
+        assert!(!default_targets.would_enable("klypwise_desktop_lib", &tracing::Level::TRACE));
 
         for dep in [
             "hyper::proto::h1",
@@ -593,14 +592,14 @@ mod tests {
             );
         }
 
-        // In debug builds, CLIPPER_LOG=trace enables TRACE/DEBUG on our crates; ignored in release.
+        // In debug builds, KLYPWISE_LOG=trace enables TRACE/DEBUG on our crates; ignored in release.
         let with_env = build_log_targets(Some("trace"));
         if cfg!(debug_assertions) {
-            assert!(with_env.would_enable("clipper_helper_desktop_lib", &tracing::Level::TRACE));
-            assert!(with_env.would_enable("clipper_helper_desktop_lib", &tracing::Level::DEBUG));
+            assert!(with_env.would_enable("klypwise_desktop_lib", &tracing::Level::TRACE));
+            assert!(with_env.would_enable("klypwise_desktop_lib", &tracing::Level::DEBUG));
         } else {
-            assert!(!with_env.would_enable("clipper_helper_desktop_lib", &tracing::Level::TRACE));
-            assert!(!with_env.would_enable("clipper_helper_desktop_lib", &tracing::Level::DEBUG));
+            assert!(!with_env.would_enable("klypwise_desktop_lib", &tracing::Level::TRACE));
+            assert!(!with_env.would_enable("klypwise_desktop_lib", &tracing::Level::DEBUG));
         }
     }
 
@@ -609,7 +608,7 @@ mod tests {
         let mut lines = vec![
             "[2026-11-26T10:00:00Z] INFO hyper::client: noisy info".to_string(),
             "[2026-11-26T10:00:01Z] INFO reqwest::connect: noisy connect".to_string(),
-            "[2026-11-26T10:00:02Z] DEBUG clipper_helper_desktop_lib: verbose debug".to_string(),
+            "[2026-11-26T10:00:02Z] DEBUG klypwise_desktop_lib: verbose debug".to_string(),
             "[2026-11-26T10:00:03Z] TRACE tokio::task: verbose trace".to_string(),
             "[2026-11-26T10:00:04Z] WARN reqwest::retry: retrying transfer".to_string(),
             "[2026-11-26T10:00:05Z] WARN reqwest::retry: retrying transfer".to_string(),
@@ -617,14 +616,12 @@ mod tests {
         ];
         for i in 0..90 {
             lines.push(format!(
-                "[2026-11-26T10:01:{:02}Z] INFO clipper_helper_desktop_lib::app: step {}",
+                "[2026-11-26T10:01:{:02}Z] INFO klypwise_desktop_lib::app: step {}",
                 i % 60,
                 i
             ));
         }
-        lines.push(
-            "[2026-11-26T10:02:00Z] ERROR clipper_helper_desktop_lib::updater: boom".to_string(),
-        );
+        lines.push("[2026-11-26T10:02:00Z] ERROR klypwise_desktop_lib::updater: boom".to_string());
 
         let selected = select_report_log_lines(&lines, REPORT_MAX_LOG_LINES, 128 * 1024);
         assert_eq!(selected.len(), 80, "must cap at newest 80 lines");
@@ -634,7 +631,7 @@ mod tests {
         assert!(selected
             .last()
             .unwrap()
-            .contains("ERROR clipper_helper_desktop_lib::updater: boom"));
+            .contains("ERROR klypwise_desktop_lib::updater: boom"));
 
         // With higher line limit, verify consecutive duplicate collapse
         let collapsed = select_report_log_lines(&lines[..7], REPORT_MAX_LOG_LINES, 64 * 1024);
@@ -654,7 +651,7 @@ mod tests {
         let mut sink = RotatingFileSink::open_with_limits(&logs_dir, 200, 450, 7 * 86_400).unwrap();
         for i in 0..12 {
             sink.write_line(&format!(
-                "[2026-11-26T10:00:00Z] INFO clipper_helper_desktop_lib: line={} user=C:\\Users\\Alice\\test.mp4 url=https://a.test/x?token=secret{} email=a{}@b.com",
+                "[2026-11-26T10:00:00Z] INFO klypwise_desktop_lib: line={} user=C:\\Users\\Alice\\test.mp4 url=https://a.test/x?token=secret{} email=a{}@b.com",
                 i, i, i
             ))
             .unwrap();

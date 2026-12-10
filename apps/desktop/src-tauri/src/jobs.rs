@@ -1054,7 +1054,7 @@ mod tests {
     fn test_coordinator_one_at_a_time_and_idempotency_and_retry() {
         let dir = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(dir.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let coord = JobCoordinator::new();
 
         // 1. Start job A
@@ -1107,7 +1107,7 @@ mod tests {
     fn test_startup_reconciles_running_jobs_to_interrupted_and_cleans_temp_dirs() {
         let dir = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(dir.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let repo = JobRepo::new(&store);
 
         let j1 = repo

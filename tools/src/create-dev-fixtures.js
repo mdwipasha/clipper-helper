@@ -13,8 +13,8 @@ fs.mkdirSync(path.join(fixturesDir, 'models'), { recursive: true });
 fs.mkdirSync(devKeysDir, { recursive: true });
 
 // 1. Dev Key
-const privKeyPath = path.join(devKeysDir, 'clipper-manifest-dev.priv.hex');
-const pubKeyPath = path.join(devKeysDir, 'clipper-manifest-dev.pub.hex');
+const privKeyPath = path.join(devKeysDir, 'klypwise-manifest-dev.priv.hex');
+const pubKeyPath = path.join(devKeysDir, 'klypwise-manifest-dev.pub.hex');
 
 let privKeyHex;
 let pubKeyHex;
@@ -80,7 +80,7 @@ const privateKey = crypto.createPrivateKey({
 const sig = crypto.sign(null, Buffer.from(manifestJson), privateKey);
 
 const sigObj = {
-  kid: 'clipper-manifest-dev',
+  kid: 'klypwise-manifest-dev',
   signature: sig.toString('hex'),
 };
 fs.writeFileSync(path.join(fixturesDir, 'manifest.json.sig'), JSON.stringify(sigObj, null, 2));
@@ -101,7 +101,7 @@ fs.writeFileSync(path.join(fixturesDir, 'manifest-tampered.json'), tamperedJson)
 
 // Deliberately wrong signature for tampered manifest
 const badSigObj = {
-  kid: 'clipper-manifest-dev',
+  kid: 'klypwise-manifest-dev',
   signature: 'deadbeef'.repeat(16), // Invalid 64-byte signature
 };
 fs.writeFileSync(
@@ -111,5 +111,5 @@ fs.writeFileSync(
 
 console.log('Dev fixtures created successfully in:', fixturesDir);
 console.log('Model SHA-256:', modelSha256);
-console.log('Dev Key KID: clipper-manifest-dev');
+console.log('Dev Key KID: klypwise-manifest-dev');
 console.log('Dev Key Pub:', pubKeyHex);

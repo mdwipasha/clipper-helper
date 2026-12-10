@@ -409,7 +409,7 @@ mod tests {
     async fn test_thumbnails_stage_fake_sidecar_caches_and_supports_cancel() {
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let _ = setup_fake_components(&ws, &store);
         let resolver = ComponentResolver::new(ws.clone(), store, InUseRegistry::new());
 
@@ -425,7 +425,7 @@ mod tests {
             &resolver,
             src_rel,
             10_000,
-            &[("CLIPPER_FAKE_THUMBS_SCENARIO".into(), "success".into())],
+            &[("KLYPWISE_FAKE_THUMBS_SCENARIO".into(), "success".into())],
             &tok,
             move |p| {
                 ev_cb.lock().unwrap().push(p);
@@ -448,7 +448,7 @@ mod tests {
             &resolver,
             src_rel,
             10_000,
-            &[("CLIPPER_FAKE_THUMBS_SCENARIO".into(), "fail".into())],
+            &[("KLYPWISE_FAKE_THUMBS_SCENARIO".into(), "fail".into())],
             &CancellationToken::new(),
             |_| {},
         )
@@ -467,14 +467,14 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Local-only real FFmpeg thumbnail check (set CLIPPER_LIVE_SAMPLE_MP4)"]
+    #[ignore = "Local-only real FFmpeg thumbnail check (set KLYPWISE_LIVE_SAMPLE_MP4)"]
     async fn test_local_real_ffmpeg_thumbnails() {
-        let Ok(sample_str) = std::env::var("CLIPPER_LIVE_SAMPLE_MP4") else {
+        let Ok(sample_str) = std::env::var("KLYPWISE_LIVE_SAMPLE_MP4") else {
             return;
         };
         let tmp = TempDir::new().unwrap();
         let ws = security::ensure_workspace_with_root(tmp.path()).unwrap();
-        let store = LocalStore::open(&ws.join("clipper.db")).unwrap();
+        let store = LocalStore::open(&ws.join("klypwise.db")).unwrap();
         let resolver = ComponentResolver::new(ws.clone(), store, InUseRegistry::new());
         let src_rel = "cache/live_sample.mp4";
         std::fs::create_dir_all(ws.join("cache")).unwrap();

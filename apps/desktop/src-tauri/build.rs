@@ -9,24 +9,24 @@ fn read_pubkey_hex(env_name: &str, default_hex: &str) -> String {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=CLIPPER_MIN_MANIFEST_SEQUENCE");
+    println!("cargo:rerun-if-env-changed=KLYPWISE_MIN_MANIFEST_SEQUENCE");
     let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
     let is_release = profile == "release";
 
-    let raw_seq = std::env::var("CLIPPER_MIN_MANIFEST_SEQUENCE").ok();
+    let raw_seq = std::env::var("KLYPWISE_MIN_MANIFEST_SEQUENCE").ok();
     let seq: u64 = match raw_seq {
         Some(val) if !val.trim().is_empty() => match val.trim().parse::<u64>() {
             Ok(n) if n >= 1 => n,
-            Ok(n) => panic!("CLIPPER_MIN_MANIFEST_SEQUENCE must be >= 1, got {}", n),
+            Ok(n) => panic!("KLYPWISE_MIN_MANIFEST_SEQUENCE must be >= 1, got {}", n),
             Err(e) => panic!(
-                "CLIPPER_MIN_MANIFEST_SEQUENCE must be a positive integer (got '{}'): {}",
+                "KLYPWISE_MIN_MANIFEST_SEQUENCE must be a positive integer (got '{}'): {}",
                 val, e
             ),
         },
         _ => {
             if is_release {
                 panic!(
-                    "Release builds require CLIPPER_MIN_MANIFEST_SEQUENCE environment variable to be set (>= 1)"
+                    "Release builds require KLYPWISE_MIN_MANIFEST_SEQUENCE environment variable to be set (>= 1)"
                 );
             } else {
                 1
@@ -36,60 +36,63 @@ fn main() {
 
     // Valid non-secret placeholder public keys until maintainer replaces them via offline keygen
     let active_pub = read_pubkey_hex(
-        "CLIPPER_MANIFEST_ACTIVE_PUB_HEX",
+        "KLYPWISE_MANIFEST_ACTIVE_PUB_HEX",
         "aa9af7f3f83b7a4130dd840b45fa762f0e922ee2f8b05d704da089f972900433",
     );
     let next_pub = read_pubkey_hex(
-        "CLIPPER_MANIFEST_NEXT_PUB_HEX",
+        "KLYPWISE_MANIFEST_NEXT_PUB_HEX",
         "461832dd7126377b685c1e46f0b3eee5964afcf3c32bcddfb6060ede7c3c26f3",
     );
 
-    println!("cargo:rustc-env=CLIPPER_MIN_MANIFEST_SEQUENCE={}", seq);
+    println!("cargo:rustc-env=KLYPWISE_MIN_MANIFEST_SEQUENCE={}", seq);
     println!(
-        "cargo:rustc-env=CLIPPER_MANIFEST_ACTIVE_PUB_HEX={}",
+        "cargo:rustc-env=KLYPWISE_MANIFEST_ACTIVE_PUB_HEX={}",
         active_pub
     );
-    println!("cargo:rustc-env=CLIPPER_MANIFEST_NEXT_PUB_HEX={}", next_pub);
+    println!(
+        "cargo:rustc-env=KLYPWISE_MANIFEST_NEXT_PUB_HEX={}",
+        next_pub
+    );
 
     // Release manifest URL (owner config placeholder or explicit URL override)
-    println!("cargo:rerun-if-env-changed=CLIPPER_MANIFEST_OWNER");
-    println!("cargo:rerun-if-env-changed=CLIPPER_PRODUCTION_MANIFEST_URL");
-    let owner = std::env::var("CLIPPER_MANIFEST_OWNER")
+    println!("cargo:rerun-if-env-changed=KLYPWISE_MANIFEST_OWNER");
+    println!("cargo:rerun-if-env-changed=KLYPWISE_PRODUCTION_MANIFEST_URL");
+    let owner = std::env::var("KLYPWISE_MANIFEST_OWNER")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "mdwipasha".to_string());
-    let prod_manifest_url = std::env::var("CLIPPER_PRODUCTION_MANIFEST_URL")
+    let prod_manifest_url = std::env::var("KLYPWISE_PRODUCTION_MANIFEST_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             format!(
-                "https://github.com/{}/clipper-helper-releases/releases/download/manifest-beta/manifest.json",
+                "https://github.com/{}/klypwise-releases/releases/download/manifest-beta/manifest.json",
                 owner
             )
         });
     println!(
-        "cargo:rustc-env=CLIPPER_PRODUCTION_MANIFEST_URL={}",
+        "cargo:rustc-env=KLYPWISE_PRODUCTION_MANIFEST_URL={}",
         prod_manifest_url
     );
 
-    println!("cargo:rerun-if-env-changed=CLIPPER_BETA_GUIDE_URL");
-    let beta_guide_url = std::env::var("CLIPPER_BETA_GUIDE_URL")
+    println!("cargo:rerun-if-env-changed=KLYPWISE_BETA_GUIDE_URL");
+    let beta_guide_url = std::env::var("KLYPWISE_BETA_GUIDE_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             format!(
-                "https://github.com/{}/clipper-helper/blob/main/docs/qa/BETA_GUIDE_ID.md",
+                "https://github.com/{}/klypwise/blob/main/docs/qa/BETA_GUIDE_ID.md",
                 owner
             )
         });
-    println!("cargo:rustc-env=CLIPPER_BETA_GUIDE_URL={}", beta_guide_url);
+    println!("cargo:rustc-env=KLYPWISE_BETA_GUIDE_URL={}", beta_guide_url);
 
-    println!("cargo:rerun-if-env-changed=CLIPPER_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=KLYPWISE_BUILD_ID");
     println!("cargo:rerun-if-changed=../../../.git/HEAD");
-    let build_id = std::env::var("CLIPPER_BUILD_ID")
+    let build_id = std::env::var("KLYPWISE_BUILD_ID")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -103,24 +106,27 @@ fn main() {
                 .filter(|s| !s.is_empty())
         })
         .unwrap_or_else(|| "local".to_string());
-    println!("cargo:rustc-env=CLIPPER_BUILD_ID={}", build_id);
+    println!("cargo:rustc-env=KLYPWISE_BUILD_ID={}", build_id);
 
-    println!("cargo:rerun-if-env-changed=CLIPPER_BUNDLED_COMPONENTS");
-    let bundled_csv = std::env::var("CLIPPER_BUNDLED_COMPONENTS")
+    println!("cargo:rerun-if-env-changed=KLYPWISE_BUNDLED_COMPONENTS");
+    let bundled_csv = std::env::var("KLYPWISE_BUNDLED_COMPONENTS")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "yt-dlp,qjs,ffmpeg,whisper-cli,ggml-small-q5_1.bin".to_string());
-    println!("cargo:rustc-env=CLIPPER_BUNDLED_COMPONENTS={}", bundled_csv);
+    println!(
+        "cargo:rustc-env=KLYPWISE_BUNDLED_COMPONENTS={}",
+        bundled_csv
+    );
 
-    println!("cargo:rerun-if-env-changed=CLIPPER_AUTO_COMPONENT_UPDATE_CHECK");
-    let auto_update = std::env::var("CLIPPER_AUTO_COMPONENT_UPDATE_CHECK")
+    println!("cargo:rerun-if-env-changed=KLYPWISE_AUTO_COMPONENT_UPDATE_CHECK");
+    let auto_update = std::env::var("KLYPWISE_AUTO_COMPONENT_UPDATE_CHECK")
         .ok()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| s == "true" || s == "false")
         .unwrap_or_else(|| "false".to_string());
     println!(
-        "cargo:rustc-env=CLIPPER_AUTO_COMPONENT_UPDATE_CHECK={}",
+        "cargo:rustc-env=KLYPWISE_AUTO_COMPONENT_UPDATE_CHECK={}",
         auto_update
     );
 

@@ -1,1 +1,1 @@
-clipper-qjs-ok 3
+klypwise-qjs-ok 3

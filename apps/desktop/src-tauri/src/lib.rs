@@ -318,7 +318,7 @@ pub fn initialize_workspace_into_app(
     use tauri::Manager;
 
     let root = security::ensure_workspace()?;
-    let db_path = root.join("clipper.db");
+    let db_path = root.join("klypwise.db");
     let store = match store::LocalStore::open(&db_path) {
         Ok(s) => s,
         Err(store::StoreError::CorruptRecovered(name)) => {
@@ -444,7 +444,7 @@ pub fn run() {
     }
 
     init_logging();
-    tracing::info!("Starting ClipperHelper Core");
+    tracing::info!("Starting Klypwise Core");
 
     let specta_builder = create_specta_builder();
 

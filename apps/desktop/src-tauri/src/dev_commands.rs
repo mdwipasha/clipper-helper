@@ -77,22 +77,22 @@ static LAST_VERIFIED_MANIFEST: Mutex<Option<ComponentManifest>> = Mutex::new(Non
 
 pub const DEV_EXTRA_KEYS: &[crate::manifest::ManifestPublicKey] =
     &[crate::manifest::ManifestPublicKey {
-        kid: "clipper-manifest-dev",
+        kid: "klypwise-manifest-dev",
         public_key_hex: "aaaf48f0cbd01c1f79573f139a5b0401b488ac44e0b103d64dea533b075c997b",
     }];
 
-/// Resolves embedded dev key plus optional runtime `.dev-keys/clipper-manifest-dev.pub.hex`
+/// Resolves embedded dev key plus optional runtime `.dev-keys/klypwise-manifest-dev.pub.hex`
 /// (debug-only helper so freshly generated dev keys work cleanly without editing source).
 fn load_dev_keys() -> Vec<crate::manifest::ManifestPublicKey> {
     let mut keys = DEV_EXTRA_KEYS.to_vec();
     let pub_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../.dev-keys/clipper-manifest-dev.pub.hex");
+        .join("../../../.dev-keys/klypwise-manifest-dev.pub.hex");
     if let Ok(raw_hex) = std::fs::read_to_string(pub_path) {
         let trimmed = raw_hex.trim().to_string();
         if trimmed.len() == 64 && !keys.iter().any(|k| k.public_key_hex == trimmed) {
             let leaked: &'static str = Box::leak(trimmed.into_boxed_str());
             keys.push(crate::manifest::ManifestPublicKey {
-                kid: "clipper-manifest-dev",
+                kid: "klypwise-manifest-dev",
                 public_key_hex: leaked,
             });
         }
@@ -266,7 +266,7 @@ pub async fn dev_run_fake_sidecar(mode: String) -> Result<DevSidecarRunResult, S
         .collect();
 
     let ws_root = crate::security::get_workspace_root()
-        .unwrap_or_else(|_| std::env::temp_dir().join("clipper-dev-fake"));
+        .unwrap_or_else(|_| std::env::temp_dir().join("klypwise-dev-fake"));
     let spec = crate::sidecars::create_component_spec("fake-sidecar", &bin, args, &ws_root)
         .map_err(|e| e.to_string())?;
     let supervisor = SidecarSupervisor::new();
@@ -295,13 +295,13 @@ pub async fn dev_run_fake_sidecar(mode: String) -> Result<DevSidecarRunResult, S
 /// Resolves the Node.js executable using an explicit path or debug override,
 /// avoiding reliance on stripped sidecar PATH environment (ARCHITECTURE §13, SECURITY §9).
 pub fn find_node_executable() -> Result<PathBuf, String> {
-    if let Ok(custom) = std::env::var("CLIPPER_DEV_NODE_PATH") {
+    if let Ok(custom) = std::env::var("KLYPWISE_DEV_NODE_PATH") {
         let p = PathBuf::from(&custom);
         if p.exists() {
             return Ok(p);
         }
         tracing::warn!(
-            "CLIPPER_DEV_NODE_PATH was set to {:?}, but file does not exist",
+            "KLYPWISE_DEV_NODE_PATH was set to {:?}, but file does not exist",
             custom
         );
     }
@@ -1141,7 +1141,7 @@ pub async fn import_fixture_project_inner(
     let info = ProbeInfo {
         id: "FXT00000001".to_string(),
         title: safe_title.clone(),
-        channel: "ClipperHelper Fixture".to_string(),
+        channel: "Klypwise Fixture".to_string(),
         duration_seconds: duration_secs,
         live_status: Some("not_live".to_string()),
         availability: Some("public".to_string()),
