@@ -125,6 +125,7 @@ if (-not [string]::IsNullOrWhiteSpace($MetricsOutJson)) {
 }
 
 if ($env:GITHUB_ENV) {
+  "INSTALLER_NAME=$($setupItem.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
   "INSTALLER_SIZE_BYTES=$installerBytes" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
   "INSTALLER_SIZE_MIB=$installerMiB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
   "INSTALL_FOOTPRINT_BYTES=$footprintBytes" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8

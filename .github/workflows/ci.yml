@@ -305,6 +305,8 @@ jobs:
     name: Bundled NSIS Installer Smoke (Scheduled / Manual)
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: windows-latest
+    env:
+      KLYPWISE_MIN_MANIFEST_SEQUENCE: '1'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -348,8 +350,19 @@ jobs:
         run: node tools/src/fetch-pinned-components.js --bundled-resources
 
       - name: Verify embedded bundled manifest matches resources tree
+        shell: pwsh
         working-directory: apps/desktop/src-tauri
-        run: cargo test --release --lib bundled_manifest::tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --release --lib bundled_manifest::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bmFile = Get-ChildItem -Path 'target/release/build' -Filter 'bundled-components.json' -Recurse -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $bmFile) { throw 'bundled-components.json not found in target/release/build' }
+          $bm = Get-Content -Raw $bmFile.FullName | ConvertFrom-Json
+          $entryCount = @($bm.components).Count
+          "BUNDLED_COMPONENT_COUNT=$entryCount" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          Write-Host "Embedded bundled-components.json entries: $entryCount ($($bm.components.component -join ', '))"
 
       - name: Build bundled unsigned NSIS installer (overlay config)
         shell: pwsh
@@ -369,7 +382,9 @@ jobs:
           & .\tools\smoke-bundled-installer.ps1 -SetupExe $exe -MaxInstallerMb 320 -TempDir $env:RUNNER_TEMP
           @(
             "## Scheduled Bundled Installer Check",
+            "- Installer name: ``$($env:INSTALLER_NAME)``",
             "- Installer size: **$($env:INSTALLER_SIZE_MIB) MiB**",
             "- Installed footprint: **$($env:INSTALL_FOOTPRINT_MIB) MiB**",
+            "- Embedded bundled entries: **$($env:BUNDLED_COMPONENT_COUNT)**",
             "- Build duration: **$($env:BUILD_DURATION_SECONDS) s**"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
