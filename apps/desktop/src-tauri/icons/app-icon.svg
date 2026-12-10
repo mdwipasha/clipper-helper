@@ -1,16 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1E1B4B" />
-      <stop offset="100%" stop-color="#4F46E5" />
-    </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#34D399" />
-      <stop offset="100%" stop-color="#059669" />
-    </linearGradient>
-  </defs>
-  <rect x="24" y="24" width="464" height="464" rx="96" fill="url(#bg)" />
-  <rect x="166" y="88" width="180" height="336" rx="28" fill="#0F172A" stroke="#A5B4FC" stroke-width="18" />
-  <polygon points="228,196 312,256 228,316" fill="url(#accent)" />
-  <rect x="198" y="352" width="116" height="22" rx="11" fill="#F8FAFC" opacity="0.9" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Klypwise rounded app tile (512x512, rx=112 ~= 21.9%, K scaled ~82% height inside tile per Favicon.png) -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="#12131D"/>
+  <g transform="translate(77.5, 46.5) scale(1.204)">
+    <path d="M0 0H72V123L195 0H296L123 173L296 348H195L72 225V348H0Z" fill="#F4F3EF"/>
+    <polygon points="217,109 283,174 217,239 152,174" fill="#A6E56D"/>
+  </g>
 </svg>
