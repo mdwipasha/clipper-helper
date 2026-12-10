@@ -18,16 +18,15 @@ vi.mock('../ipc/bindings', async () => {
 
 function buildSampleAbout(): AboutInfo {
   return {
-    app_name: 'ClipperHelper',
+    app_name: 'Klypwise',
     version: '0.1.0-beta.1',
     build_id: 'deadbeef01',
     platform: 'windows',
-    data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+    data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
     is_default_data_root: true,
-    beta_guide_url:
-      'https://github.com/mdwipasha/clipper-helper/blob/main/docs/qa/BETA_GUIDE_ID.md',
+    beta_guide_url: 'https://github.com/mdwipasha/klypwise/blob/main/docs/qa/BETA_GUIDE_ID.md',
     manifest_url:
-      'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json',
+      'https://github.com/mdwipasha/klypwise-releases/releases/download/manifest-beta/manifest.json',
     ffmpeg_source_info: 'Build shared FFmpeg LGPLv3 (BtbN) dan mirror arsip sumber tersedia.',
     ffmpeg_override_active: false,
     ffmpeg_override_path_redacted: null,
@@ -72,9 +71,10 @@ describe('AboutView (Tentang page)', () => {
     render(<AboutView locale="id" />);
 
     const view = await screen.findByTestId('about-view');
+    expect(screen.getByTestId('klypwise-logo-tile')).toBeInTheDocument();
     expect(view).toHaveTextContent('0.1.0-beta.1');
     expect(view).toHaveTextContent('deadbeef01');
-    expect(view).toHaveTextContent('<LOCALAPPDATA>\\ClipperHelper');
+    expect(view).toHaveTextContent('<LOCALAPPDATA>\\Klypwise');
     expect(view).toHaveTextContent('yt-dlp');
     expect(view).toHaveTextContent('2026.10.26');
     expect(view).toHaveTextContent('FFmpeg');

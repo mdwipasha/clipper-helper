@@ -1,12 +1,12 @@
 {
-  "name": "clipper-helper-root",
+  "name": "klypwise-root",
   "version": "0.1.0",
   "private": true,
-  "description": "ClipperHelper monorepo",
+  "description": "Klypwise monorepo",
   "packageManager": "pnpm@11.16.0",
   "scripts": {
-    "dev": "pnpm --filter @clipper-helper/desktop dev",
-    "tauri": "pnpm --filter @clipper-helper/desktop tauri",
+    "dev": "pnpm --filter @klypwise/desktop dev",
+    "tauri": "pnpm --filter @klypwise/desktop tauri",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",

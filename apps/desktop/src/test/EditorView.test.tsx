@@ -1,4 +1,4 @@
-import type { Composition } from '@clipper-helper/shared';
+import type { Composition } from '@klypwise/shared';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +47,7 @@ vi.mock('../ipc/bindings', async () => {
       listExportJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
       getExportOutputDir: vi
         .fn()
-        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\ClipperHelper' }),
+        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\Klypwise' }),
       getSettingsOverview: vi.fn().mockResolvedValue({
         status: 'ok',
         data: {
@@ -69,7 +69,7 @@ vi.mock('../ipc/bindings', async () => {
             fallback_history: [],
           },
           hardware: {},
-          data_root_redacted: 'C:\\DataRoot\\ClipperHelper',
+          data_root_redacted: 'C:\\DataRoot\\Klypwise',
           is_default_data_root: true,
           is_onedrive: false,
           first_run_notice_accepted: true,
@@ -206,7 +206,7 @@ describe('EditorView & EditorTimeline UI', () => {
     vi.mocked(commands.listExportJobs).mockResolvedValue({ status: 'ok', data: [] });
     vi.mocked(commands.getExportOutputDir).mockResolvedValue({
       status: 'ok',
-      data: 'C:\\Users\\Test\\Videos\\ClipperHelper',
+      data: 'C:\\Users\\Test\\Videos\\Klypwise',
     });
 
     videoPlaySpy = vi.fn().mockImplementation(function (this: HTMLVideoElement) {
@@ -289,7 +289,7 @@ describe('EditorView & EditorTimeline UI', () => {
       <EditorView
         locale="id"
         project={makeProject()}
-        workspaceRoot="C:\\DataRoot\\ClipperHelper"
+        workspaceRoot="C:\\DataRoot\\Klypwise"
         onBackHome={vi.fn()}
         onChangeRange={vi.fn()}
         onOpenDiagnostics={vi.fn()}

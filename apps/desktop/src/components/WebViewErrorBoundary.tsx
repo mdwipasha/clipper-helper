@@ -1,4 +1,4 @@
-import { SupportedLocale } from '@clipper-helper/i18n';
+import { SupportedLocale } from '@klypwise/i18n';
 import React from 'react';
 import { commands } from '../ipc/bindings';
 import { ErrorBanner } from './ErrorBanner';

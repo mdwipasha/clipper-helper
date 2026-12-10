@@ -1,5 +1,5 @@
 {
-  "name": "@clipper-helper/rules-engine",
+  "name": "@klypwise/rules-engine",
   "version": "0.1.0",
   "private": true,
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clipper-helper/shared": "workspace:*"
+    "@klypwise/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "5.7.3",

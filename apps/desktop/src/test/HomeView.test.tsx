@@ -119,7 +119,7 @@ function buildReadyOverview(): ComponentsOverview {
       available_bytes: 20_000_000_000,
       required_bytes: 1_000_000_000,
       sufficient: true,
-      data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+      data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
       is_default_data_root: true,
       is_onedrive: false,
     },

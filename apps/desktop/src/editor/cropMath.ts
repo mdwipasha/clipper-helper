@@ -1,4 +1,4 @@
-import type { Rect } from '@clipper-helper/shared';
+import type { Rect } from '@klypwise/shared';
 
 export const OUTPUT_PORTRAIT_ASPECT = 9 / 16;
 export const MIN_CROP_ZOOM = 1.0;

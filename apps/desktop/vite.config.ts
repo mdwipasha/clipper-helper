@@ -7,8 +7,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@clipper-helper/i18n': path.resolve(__dirname, '../../packages/i18n/src/index.ts'),
-      '@clipper-helper/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
+      '@klypwise/i18n': path.resolve(__dirname, '../../packages/i18n/src/index.ts'),
+      '@klypwise/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
     },
   },
   clearScreen: false,

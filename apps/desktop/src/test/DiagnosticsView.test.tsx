@@ -29,9 +29,9 @@ function makeBundle(
   truncated = false
 ): DiagnosticsReportBundle {
   const text = [
-    '# ClipperHelper Diagnostics Report',
+    '# Klypwise Diagnostics Report',
     '## RINGKASAN',
-    `- ID Laporan: CH-ABCD-1234`,
+    `- ID Laporan: KW-ABCD-1234`,
     `- Catatan Pengguna: ${userNote || '(tidak diisi)'}`,
     `## DETAIL`,
     includeIds ? '- id=j1 video_id=dQw4w9WgXcQ' : '- id=j1 video_id=-',
@@ -41,7 +41,7 @@ function makeBundle(
     .join('\n');
 
   return {
-    report_id: 'CH-ABCD-1234',
+    report_id: 'KW-ABCD-1234',
     ringkasan_bytes: 180,
     preview_text: text,
     preview_bytes: text.length,

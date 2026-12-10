@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import {
   clampSafeOffsetYPct,
   Composition,
@@ -7,7 +7,7 @@ import {
   groupCaptionWordsIntoCues,
   Rect,
   SourceTranscriptSchema,
-} from '@clipper-helper/shared';
+} from '@klypwise/shared';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import {
   MouseEvent as ReactMouseEvent,

@@ -1,5 +1,5 @@
 {
-  "name": "@clipper-helper/desktop",
+  "name": "@klypwise/desktop",
   "version": "0.1.0-beta.1",
   "private": true,
   "type": "module",
@@ -12,8 +12,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clipper-helper/i18n": "workspace:*",
-    "@clipper-helper/shared": "workspace:*",
+    "@klypwise/i18n": "workspace:*",
+    "@klypwise/shared": "workspace:*",
     "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-dialog": "2.8.4",
     "@tauri-apps/plugin-opener": "2.7.3",

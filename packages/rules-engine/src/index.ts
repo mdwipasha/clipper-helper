@@ -1,4 +1,4 @@
-import { CampaignTemplate, Composition } from '@clipper-helper/shared';
+import { CampaignTemplate, Composition } from '@klypwise/shared';
 
 export interface RuleViolation {
   ruleId: string;

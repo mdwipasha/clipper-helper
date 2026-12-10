@@ -1,5 +1,5 @@
-import { DEFAULT_LOCALE } from '@clipper-helper/i18n';
-import type { Composition } from '@clipper-helper/shared';
+import { DEFAULT_LOCALE } from '@klypwise/i18n';
+import type { Composition } from '@klypwise/shared';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,12 +72,12 @@ vi.mock('../ipc/bindings', async () => {
       generateDiagnosticsReport: vi.fn().mockResolvedValue({
         status: 'ok',
         data: {
-          report_id: 'CH-1111-2222',
+          report_id: 'KW-1111-2222',
           ringkasan_bytes: 28,
-          preview_text: '# ClipperHelper Report\nOK',
+          preview_text: '# Klypwise Report\nOK',
           preview_bytes: 28,
           preview_truncated: false,
-          full_text: '# ClipperHelper Report\nOK',
+          full_text: '# Klypwise Report\nOK',
           full_bytes: 28,
           full_truncated: false,
           error_count: 0,
@@ -310,7 +310,7 @@ function makeOverview(): ComponentsOverview {
       available_bytes: 10_000_000_000,
       required_bytes: 1_000_000_000,
       sufficient: true,
-      data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+      data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
       is_default_data_root: true,
       is_onedrive: false,
     },
@@ -373,7 +373,7 @@ function makeSettings(): SettingsOverview {
       gpus: [],
       fingerprint: 'fp1234567890abcdef',
     },
-    data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+    data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
     is_default_data_root: true,
     is_onedrive: false,
     first_run_notice_accepted: true,
@@ -384,13 +384,13 @@ describe('All top-level screens render Indonesian by default with zero English l
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(commands.getAppInfo).mockResolvedValue({
-      name: 'ClipperHelper',
+      name: 'Klypwise',
       version: '0.1.0-beta.1',
       platform: 'windows',
     });
     vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
       is_initialized: true,
-      root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper',
+      root: 'C:\\Users\\test\\AppData\\Local\\Klypwise',
       error_code: null,
       error_message: null,
       configured_root_unreachable: false,
@@ -413,16 +413,15 @@ describe('All top-level screens render Indonesian by default with zero English l
     vi.mocked(commands.getAboutInfo).mockResolvedValue({
       status: 'ok',
       data: {
-        app_name: 'ClipperHelper',
+        app_name: 'Klypwise',
         version: '0.1.0-beta.1',
         build_id: 'beta0test',
         platform: 'windows',
-        data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+        data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
         is_default_data_root: true,
-        beta_guide_url:
-          'https://github.com/mdwipasha/clipper-helper/blob/main/docs/qa/BETA_GUIDE_ID.md',
+        beta_guide_url: 'https://github.com/mdwipasha/klypwise/blob/main/docs/qa/BETA_GUIDE_ID.md',
         manifest_url:
-          'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json',
+          'https://github.com/mdwipasha/klypwise-releases/releases/download/manifest-beta/manifest.json',
         ffmpeg_source_info: 'Build FFmpeg LGPLv3 terkelola.',
         ffmpeg_override_active: false,
         ffmpeg_override_path_redacted: null,
@@ -468,12 +467,12 @@ describe('All top-level screens render Indonesian by default with zero English l
     vi.mocked(commands.generateDiagnosticsReport).mockResolvedValue({
       status: 'ok',
       data: {
-        report_id: 'CH-1111-2222',
+        report_id: 'KW-1111-2222',
         ringkasan_bytes: 28,
-        preview_text: '# ClipperHelper Report\nOK',
+        preview_text: '# Klypwise Report\nOK',
         preview_bytes: 28,
         preview_truncated: false,
-        full_text: '# ClipperHelper Report\nOK',
+        full_text: '# Klypwise Report\nOK',
         full_bytes: 28,
         full_truncated: false,
         error_count: 0,
@@ -612,7 +611,7 @@ describe('All top-level screens render Indonesian by default with zero English l
       <EditorView
         locale="id"
         project={project}
-        workspaceRoot="C:\\Users\\test\\AppData\\Local\\ClipperHelper"
+        workspaceRoot="C:\\Users\\test\\AppData\\Local\\Klypwise"
         onBackHome={vi.fn()}
         onChangeRange={vi.fn()}
         onOpenDiagnostics={vi.fn()}
@@ -694,7 +693,7 @@ describe('All top-level screens render Indonesian by default with zero English l
         rate: { value: 2.0, unit: 'realtime', smoothed: false },
         eta: null,
         detail: {
-          outputPath: 'C:\\Users\\test\\Videos\\ClipperHelper\\clip.mp4',
+          outputPath: 'C:\\Users\\test\\Videos\\Klypwise\\clip.mp4',
           width: '1080',
           height: '1920',
           fps: '60',
@@ -721,7 +720,7 @@ describe('All top-level screens render Indonesian by default with zero English l
         mode="succeeded"
         job={succeededJob}
         liveEvent={null}
-        outputDir="%USERPROFILE%\\Videos\\ClipperHelper"
+        outputDir="%USERPROFILE%\\Videos\\Klypwise"
         exportHistory={[]}
         onStartExport={vi.fn(async () => undefined)}
         onCancelExport={vi.fn(async () => undefined)}

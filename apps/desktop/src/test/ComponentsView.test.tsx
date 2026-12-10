@@ -128,15 +128,15 @@ function buildOverview(overrides?: Partial<ComponentsOverview>): ComponentsOverv
     ],
     manifest: null,
     manifest_url_config: {
-      url: 'https://cdn.clipperhelper.com/manifests/windows-x86_64.json',
-      sig_url: 'https://cdn.clipperhelper.com/manifests/windows-x86_64.json.sig',
+      url: 'https://cdn.klypwise.com/manifests/windows-x86_64.json',
+      sig_url: 'https://cdn.klypwise.com/manifests/windows-x86_64.json.sig',
       can_override_in_ui: false,
     },
     disk_space: {
       available_bytes: 20 * 1024 * 1024 * 1024,
       required_bytes: 1.5 * 1024 * 1024 * 1024,
       sufficient: true,
-      data_root_redacted: '%USERPROFILE%\\AppData\\Local\\ClipperHelper',
+      data_root_redacted: '%USERPROFILE%\\AppData\\Local\\Klypwise',
       is_default_data_root: true,
       is_onedrive: false,
     },
@@ -264,11 +264,11 @@ describe('ComponentsView', () => {
   it('shows blocking insufficient disk banner and allows choosing custom DataRoot with restart warning', async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn().mockResolvedValue(undefined);
-    openDialogMock.mockResolvedValue('D:\\ClipperData');
+    openDialogMock.mockResolvedValue('D:\\KlypwiseData');
     vi.mocked(commands.selectCustomDataRoot).mockResolvedValue({
       status: 'ok',
       data: {
-        new_root_redacted: 'D:\\ClipperData',
+        new_root_redacted: 'D:\\KlypwiseData',
         is_onedrive: false,
         requires_restart: true,
       },
@@ -285,7 +285,7 @@ describe('ComponentsView', () => {
         available_bytes: 0.5 * 1024 * 1024 * 1024,
         required_bytes: 2.0 * 1024 * 1024 * 1024,
         sufficient: false,
-        data_root_redacted: '%USERPROFILE%\\AppData\\Local\\ClipperHelper',
+        data_root_redacted: '%USERPROFILE%\\AppData\\Local\\Klypwise',
         is_default_data_root: true,
         is_onedrive: false,
       },
@@ -310,7 +310,7 @@ describe('ComponentsView', () => {
       expect.objectContaining({ directory: true, multiple: false })
     );
     await waitFor(() =>
-      expect(commands.selectCustomDataRoot).toHaveBeenCalledWith('D:\\ClipperData')
+      expect(commands.selectCustomDataRoot).toHaveBeenCalledWith('D:\\KlypwiseData')
     );
 
     const notice = await screen.findByTestId('dataroot-restart-notice');

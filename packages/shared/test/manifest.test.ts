@@ -12,7 +12,7 @@ describe('Component Manifest Schema', () => {
         component: 'yt-dlp',
         version: '2026.10.26',
         platform: 'windows-x86_64',
-        url: 'https://cdn.clipperhelper.com/components/yt-dlp/yt-dlp.exe',
+        url: 'https://cdn.klypwise.com/components/yt-dlp/yt-dlp.exe',
         size_bytes: 24746393,
         sha256: 'f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d',
         archive: 'none' as const,
@@ -64,7 +64,7 @@ describe('Component Manifest Schema', () => {
 
   it('validates detached signature payload', () => {
     const validSig = {
-      kid: 'clipper-manifest-2026-1',
+      kid: 'klypwise-manifest-2026-1',
       signature: 'a'.repeat(128),
     };
     const res = ManifestSignatureSchema.safeParse(validSig);

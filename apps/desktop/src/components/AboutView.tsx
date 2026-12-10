@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { AboutInfo, commands } from '../ipc/bindings';
+import { Logo } from './Logo';
 
 export interface AboutViewProps {
   locale: SupportedLocale;
@@ -102,11 +103,16 @@ export function AboutView({ locale }: AboutViewProps) {
     <section data-testid="about-view" className="space-y-4">
       <div className="bg-slate-900/70 border border-slate-700/70 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-white">
-              {t('about.title', undefined, locale)}
-            </h2>
-            <p className="text-xs text-slate-300 mt-1">{t('about.subtitle', undefined, locale)}</p>
+          <div className="flex items-center gap-3">
+            <Logo variant="tile" size={32} locale={locale} />
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                {t('about.title', undefined, locale)}
+              </h2>
+              <p className="text-xs text-slate-300 mt-1">
+                {t('about.subtitle', undefined, locale)}
+              </p>
+            </div>
           </div>
           <button
             type="button"

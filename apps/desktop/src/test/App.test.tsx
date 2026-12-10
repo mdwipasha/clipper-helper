@@ -73,7 +73,7 @@ describe('App startup DataRoot recovery', () => {
     const user = userEvent.setup();
 
     vi.mocked(commands.getAppInfo).mockResolvedValue({
-      name: 'ClipperHelper',
+      name: 'Klypwise',
       version: '0.1.0',
       platform: 'windows',
     });
@@ -90,11 +90,11 @@ describe('App startup DataRoot recovery', () => {
         error_code: 'E_APP_INIT_FAILED',
         error_message: 'Configured data root is unreachable',
         configured_root_unreachable: true,
-        unreachable_root_redacted: 'Q:\\MissingDrive\\ClipperHelper',
+        unreachable_root_redacted: 'Q:\\MissingDrive\\Klypwise',
       })
       .mockResolvedValueOnce({
         is_initialized: true,
-        root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper-Dev',
+        root: 'C:\\Users\\test\\AppData\\Local\\Klypwise-Dev',
         error_code: null,
         error_message: null,
         configured_root_unreachable: false,
@@ -105,7 +105,7 @@ describe('App startup DataRoot recovery', () => {
       status: 'ok',
       data: {
         is_initialized: true,
-        root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper-Dev',
+        root: 'C:\\Users\\test\\AppData\\Local\\Klypwise-Dev',
         error_code: null,
         error_message: null,
         configured_root_unreachable: false,
@@ -149,7 +149,7 @@ describe('App startup DataRoot recovery', () => {
     expect(screenBox).toHaveTextContent(
       'Folder data tidak ditemukan — sambungkan drive atau gunakan lokasi bawaan'
     );
-    expect(screenBox).toHaveTextContent('Q:\\MissingDrive\\ClipperHelper');
+    expect(screenBox).toHaveTextContent('Q:\\MissingDrive\\Klypwise');
 
     await user.click(screen.getByRole('button', { name: 'Gunakan lokasi bawaan' }));
     await waitFor(() => expect(commands.useDefaultDataRoot).toHaveBeenCalledTimes(1));
@@ -161,7 +161,7 @@ describe('App startup DataRoot recovery', () => {
   it('shows global header activity chip across tabs and navigates back to active project', async () => {
     const user = userEvent.setup();
     vi.mocked(commands.getAppInfo).mockResolvedValue({
-      name: 'ClipperHelper',
+      name: 'Klypwise',
       version: '0.1.0',
       platform: 'windows',
     });
@@ -173,7 +173,7 @@ describe('App startup DataRoot recovery', () => {
     });
     vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
       is_initialized: true,
-      root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper-Dev',
+      root: 'C:\\Users\\test\\AppData\\Local\\Klypwise-Dev',
       error_code: null,
       error_message: null,
       configured_root_unreachable: false,
@@ -268,7 +268,7 @@ describe('App startup DataRoot recovery', () => {
   it('opens EditorView directly when selecting a downloaded/edited project from Proyek terakhir', async () => {
     const user = userEvent.setup();
     vi.mocked(commands.getAppInfo).mockResolvedValue({
-      name: 'ClipperHelper',
+      name: 'Klypwise',
       version: '0.1.0',
       platform: 'windows',
     });
@@ -280,7 +280,7 @@ describe('App startup DataRoot recovery', () => {
     });
     vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
       is_initialized: true,
-      root: 'C:\\DataRoot\\ClipperHelper',
+      root: 'C:\\DataRoot\\Klypwise',
       error_code: null,
       error_message: null,
       configured_root_unreachable: false,
@@ -390,7 +390,7 @@ describe('App startup DataRoot recovery', () => {
         gpus: [],
         fingerprint: 'fp-1',
       },
-      data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+      data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
       is_default_data_root: true,
       is_onedrive: false,
       first_run_notice_accepted: false,
@@ -402,7 +402,7 @@ describe('App startup DataRoot recovery', () => {
     const baseSettings = makeFirstRunSettings();
 
     vi.mocked(commands.getAppInfo).mockResolvedValue({
-      name: 'ClipperHelper',
+      name: 'Klypwise',
       version: '0.1.0-beta.1',
       platform: 'windows',
     });
@@ -414,7 +414,7 @@ describe('App startup DataRoot recovery', () => {
     });
     vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
       is_initialized: true,
-      root: 'C:\\Users\\test\\AppData\\Local\\ClipperHelper',
+      root: 'C:\\Users\\test\\AppData\\Local\\Klypwise',
       error_code: null,
       error_message: null,
       configured_root_unreachable: false,
@@ -451,6 +451,7 @@ describe('App startup DataRoot recovery', () => {
 
     render(<App />);
     const modal = await screen.findByTestId('first-run-notice-modal');
+    expect(screen.getByTestId('klypwise-logo-mark')).toBeInTheDocument();
     expect(modal).toHaveTextContent('Gunakan hanya konten yang boleh kamu olah');
     expect(modal).toHaveTextContent('Unduhan YouTube berjalan di PC kamu');
     expect(modal).toHaveTextContent('Apa yang disalin oleh Diagnostik');
@@ -472,7 +473,7 @@ describe('App startup DataRoot recovery', () => {
     const user = userEvent.setup();
     vi.mocked(commands.getWorkspaceStatus).mockResolvedValue({
       is_initialized: true,
-      root: 'C:\\Users\\Test\\AppData\\Local\\ClipperHelper',
+      root: 'C:\\Users\\Test\\AppData\\Local\\Klypwise',
       error_code: null,
       error_message: null,
       configured_root_unreachable: false,
@@ -512,16 +513,16 @@ describe('App startup DataRoot recovery', () => {
         required_components: ['yt-dlp', 'qjs', 'ffmpeg', 'whisper-cli', 'ggml-small-q5_1.bin'],
         manifest: null,
         manifest_url_config: {
-          url: 'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json',
+          url: 'https://github.com/mdwipasha/klypwise-releases/releases/download/manifest-beta/manifest.json',
           sig_url:
-            'https://github.com/mdwipasha/clipper-helper-releases/releases/download/manifest-beta/manifest.json.sig',
+            'https://github.com/mdwipasha/klypwise-releases/releases/download/manifest-beta/manifest.json.sig',
           can_override_in_ui: false,
         },
         disk_space: {
           available_bytes: 20_000_000_000,
           required_bytes: 1_000_000_000,
           sufficient: true,
-          data_root_redacted: '<LOCALAPPDATA>\\ClipperHelper',
+          data_root_redacted: '<LOCALAPPDATA>\\Klypwise',
           is_default_data_root: true,
           is_onedrive: false,
         },

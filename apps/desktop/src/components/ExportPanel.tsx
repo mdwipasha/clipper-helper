@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { useState } from 'react';
 import { AppCommandError, JobEventPayload, JobRecord } from '../ipc/bindings';
 import { formatEtaDisplay, formatRateDisplay, formatShortDurationUnit } from '../utils/etaFormat';

@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { useState } from 'react';
 import type { AppCommandError } from '../ipc/bindings';
 import { copyTextToClipboard } from '../utils/format';

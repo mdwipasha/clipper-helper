@@ -1,10 +1,10 @@
-import { enTranslations, idTranslations, t } from '@clipper-helper/i18n';
+import { enTranslations, idTranslations, t } from '@klypwise/i18n';
 import {
   Composition,
   effectiveCaptionAnimation,
   groupCaptionWordsIntoCues,
   SourceTranscript,
-} from '@clipper-helper/shared';
+} from '@klypwise/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,11 +79,11 @@ vi.mock('../ipc/bindings', async () => {
       listExportJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
       getExportOutputDir: vi
         .fn()
-        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\ClipperHelper' }),
+        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\Klypwise' }),
       getSettingsOverview: vi.fn().mockResolvedValue({
         status: 'ok',
         data: {
-          data_root: 'C:\\Users\\Test\\AppData\\Local\\ClipperHelper',
+          data_root: 'C:\\Users\\Test\\AppData\\Local\\Klypwise',
           is_default_root: true,
           speech_model_state: {
             active_model: 'small-q5_1',
@@ -289,7 +289,7 @@ describe('Caption model & derivation (Part 2 & Part 6)', () => {
 describe('EditorCaptionPanel & EditorView integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.localStorage?.removeItem?.('clipper.captions.profanityHintDismissed');
+    window.localStorage?.removeItem?.('klypwise.captions.profanityHintDismissed');
     vi.mocked(events.thumbnailProgressEvent.listen).mockResolvedValue(() => undefined);
     vi.mocked(events.jobEventPayload.listen).mockResolvedValue(() => undefined);
     vi.mocked(commands.cancelProjectThumbnails).mockResolvedValue({ status: 'ok', data: true });
@@ -297,7 +297,7 @@ describe('EditorCaptionPanel & EditorView integration', () => {
     vi.mocked(commands.listExportJobs).mockResolvedValue({ status: 'ok', data: [] });
     vi.mocked(commands.getExportOutputDir).mockResolvedValue({
       status: 'ok',
-      data: 'C:\\Users\\Test\\Videos\\ClipperHelper',
+      data: 'C:\\Users\\Test\\Videos\\Klypwise',
     });
     vi.mocked(commands.cancelJob).mockResolvedValue({ status: 'ok', data: true });
     vi.mocked(commands.estimateCaptionsEta).mockResolvedValue({
@@ -318,7 +318,7 @@ describe('EditorCaptionPanel & EditorView integration', () => {
       status: 'ok',
       data: {
         language: 'id',
-        data_root_redacted: '%LOCALAPPDATA%\\ClipperHelper',
+        data_root_redacted: '%LOCALAPPDATA%\\Klypwise',
         is_default_data_root: true,
         is_onedrive: false,
         first_run_notice_accepted: true,

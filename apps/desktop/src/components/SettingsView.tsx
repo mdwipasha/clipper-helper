@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useState } from 'react';
 import {

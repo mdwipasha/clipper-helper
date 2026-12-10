@@ -1,5 +1,5 @@
-import { enTranslations, idTranslations, t } from '@clipper-helper/i18n';
-import type { Composition } from '@clipper-helper/shared';
+import { enTranslations, idTranslations, t } from '@klypwise/i18n';
+import type { Composition } from '@klypwise/shared';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,7 +51,7 @@ vi.mock('../ipc/bindings', async () => {
       listExportJobs: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
       getExportOutputDir: vi
         .fn()
-        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\ClipperHelper' }),
+        .mockResolvedValue({ status: 'ok', data: 'C:\\Users\\Test\\Videos\\Klypwise' }),
       getSettingsOverview: vi.fn(),
       startExportJob: vi.fn(),
       retryExportJob: vi.fn(),
@@ -225,7 +225,7 @@ describe('ExportPanel & Editor export integration', () => {
     vi.mocked(commands.listExportJobs).mockResolvedValue({ status: 'ok', data: [] });
     vi.mocked(commands.getExportOutputDir).mockResolvedValue({
       status: 'ok',
-      data: 'C:\\Users\\Test\\Videos\\ClipperHelper',
+      data: 'C:\\Users\\Test\\Videos\\Klypwise',
     });
     vi.mocked(commands.getSettingsOverview).mockResolvedValue({
       status: 'ok',
@@ -266,7 +266,7 @@ describe('ExportPanel & Editor export integration', () => {
           gpus: [],
           fingerprint: 'fp-1',
         },
-        data_root_redacted: 'C:\\DataRoot\\ClipperHelper',
+        data_root_redacted: 'C:\\DataRoot\\Klypwise',
         is_default_data_root: true,
         is_onedrive: false,
         first_run_notice_accepted: true,
@@ -303,7 +303,7 @@ describe('ExportPanel & Editor export integration', () => {
         mode="confirm"
         job={null}
         liveEvent={null}
-        outputDir={'C:\\Users\\Test\\Videos\\ClipperHelper'}
+        outputDir={'C:\\Users\\Test\\Videos\\Klypwise'}
         estimatedSizeBytes={17_475_000}
         estimatedTimeSeconds={18}
         encoderLabel="h264_amf"
@@ -320,7 +320,7 @@ describe('ExportPanel & Editor export integration', () => {
     );
 
     expect(screen.getByTestId('export-confirm-output-dir')).toHaveTextContent(
-      'C:\\Users\\Test\\Videos\\ClipperHelper'
+      'C:\\Users\\Test\\Videos\\Klypwise'
     );
     expect(screen.getByTestId('export-confirm-estimated-size')).toHaveTextContent('16.7 MB');
     expect(screen.getByTestId('export-confirm-estimated-time')).toHaveTextContent('18 dtk');
@@ -353,7 +353,7 @@ describe('ExportPanel & Editor export integration', () => {
         mode="running"
         job={job}
         liveEvent={ev}
-        outputDir="C:\\Users\\Test\\Videos\\ClipperHelper"
+        outputDir="C:\\Users\\Test\\Videos\\Klypwise"
         onStartExport={vi.fn()}
         onCancelExport={onCancelExport}
         onRetryExport={vi.fn()}
@@ -399,7 +399,7 @@ describe('ExportPanel & Editor export integration', () => {
       },
       overall: { percent: 100 },
       detail: {
-        outputPath: 'C:\\Users\\Test\\Videos\\ClipperHelper\\Podcast_20261202.mp4',
+        outputPath: 'C:\\Users\\Test\\Videos\\Klypwise\\Podcast_20261202.mp4',
         fileSizeBytes: '8388608',
         durationMs: '15000',
         outputWidth: '1080',
@@ -423,7 +423,7 @@ describe('ExportPanel & Editor export integration', () => {
         mode="succeeded"
         job={histJob}
         liveEvent={succeededEv}
-        outputDir="C:\\Users\\Test\\Videos\\ClipperHelper"
+        outputDir="C:\\Users\\Test\\Videos\\Klypwise"
         onStartExport={vi.fn()}
         onCancelExport={vi.fn()}
         onRetryExport={vi.fn()}
@@ -444,11 +444,11 @@ describe('ExportPanel & Editor export integration', () => {
     expect(screen.getByTestId('export-history-details')).toHaveTextContent('1080×1920');
 
     await user.click(screen.getByTestId('btn-open-export-folder'));
-    expect(onOpenFolder).toHaveBeenCalledWith('C:\\Users\\Test\\Videos\\ClipperHelper');
+    expect(onOpenFolder).toHaveBeenCalledWith('C:\\Users\\Test\\Videos\\Klypwise');
 
     await user.click(screen.getByTestId('btn-play-export'));
     expect(onPlayFile).toHaveBeenCalledWith(
-      'C:\\Users\\Test\\Videos\\ClipperHelper\\Podcast_20261202.mp4'
+      'C:\\Users\\Test\\Videos\\Klypwise\\Podcast_20261202.mp4'
     );
 
     await user.click(screen.getByTestId('btn-export-again'));
@@ -466,7 +466,7 @@ describe('ExportPanel & Editor export integration', () => {
         mode="interrupted"
         job={job}
         liveEvent={null}
-        outputDir="C:\\Users\\Test\\Videos\\ClipperHelper"
+        outputDir="C:\\Users\\Test\\Videos\\Klypwise"
         onStartExport={vi.fn()}
         onCancelExport={vi.fn()}
         onRetryExport={onRetryExport}
@@ -497,7 +497,7 @@ describe('ExportPanel & Editor export integration', () => {
             actionKeys: ['diagnostics'],
           },
         })}
-        outputDir="C:\\Users\\Test\\Videos\\ClipperHelper"
+        outputDir="C:\\Users\\Test\\Videos\\Klypwise"
         onStartExport={vi.fn()}
         onCancelExport={vi.fn()}
         onRetryExport={onRetryExport}
@@ -526,7 +526,7 @@ describe('ExportPanel & Editor export integration', () => {
       <EditorView
         locale="id"
         project={makeProject()}
-        workspaceRoot="C:\\DataRoot\\ClipperHelper"
+        workspaceRoot="C:\\DataRoot\\Klypwise"
         onBackHome={vi.fn()}
         onChangeRange={vi.fn()}
         onOpenDiagnostics={vi.fn()}
@@ -561,7 +561,7 @@ describe('ExportPanel & Editor export integration', () => {
       },
       overall: { percent: 100 },
       detail: {
-        outputPath: 'C:\\Users\\Test\\Videos\\ClipperHelper\\Podcast_Done.mp4',
+        outputPath: 'C:\\Users\\Test\\Videos\\Klypwise\\Podcast_Done.mp4',
         fileSizeBytes: '4194304',
         durationMs: '15000',
         encoder: 'h264_amf',

@@ -1,4 +1,5 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
+import { Logo } from './components/Logo';
 import { useCallback, useEffect, useState } from 'react';
 import { AboutView } from './components/AboutView';
 import { ComponentsView } from './components/ComponentsView';
@@ -298,9 +299,7 @@ export function App() {
       <header className="border-b border-slate-800 bg-slate-900/90 px-6 py-3">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-sm shadow-inner">
-              CH
-            </div>
+            <Logo variant="mark" size={22} locale={locale} />
             <div>
               <h1 className="text-base font-bold tracking-tight text-white leading-none">
                 {t('app.name', undefined, locale)}

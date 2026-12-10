@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { save } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -89,7 +89,7 @@ export function DiagnosticsView({
   const handleSaveTxt = async () => {
     setSaveFeedback(null);
     setCmdError(null);
-    const defaultName = `clipper-diagnostics-${bundle?.report_id ?? 'report'}.txt`;
+    const defaultName = `klypwise-diagnostics-${bundle?.report_id ?? 'report'}.txt`;
     const dest = await save({
       defaultPath: defaultName,
       filters: [{ name: 'Text', extensions: ['txt'] }],

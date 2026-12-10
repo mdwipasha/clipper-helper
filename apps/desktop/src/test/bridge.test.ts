@@ -28,7 +28,7 @@ function loadBridgeDom(locationHref = 'https://clipper-bridge.vercel.app/') {
     configurable: true,
     value: new URL(locationHref),
   });
-  (window as unknown as Record<string, unknown>).__CLIPPER_SKIP_YT_SCRIPT__ = true;
+  (window as unknown as Record<string, unknown>).__KLYPWISE_SKIP_YT_SCRIPT__ = true;
 
   const posted: Array<{ message: unknown; targetOrigin: string }> = [];
   const parentMock = {
@@ -103,7 +103,7 @@ describe('Hardened Bridge (apps/bridge) Protocol v1 & CSP', () => {
   afterEach(() => {
     cleanupBridgeListeners();
     vi.useRealTimers();
-    delete (window as unknown as Record<string, unknown>).__CLIPPER_SKIP_YT_SCRIPT__;
+    delete (window as unknown as Record<string, unknown>).__KLYPWISE_SKIP_YT_SCRIPT__;
     delete (window as unknown as Record<string, unknown>).YT;
   });
 

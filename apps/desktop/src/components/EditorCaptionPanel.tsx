@@ -1,11 +1,11 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import {
   CaptionStyle,
   CaptionStylePresetId,
   Composition,
   effectiveCaptionAnimation,
   groupCaptionWordsIntoCues,
-} from '@clipper-helper/shared';
+} from '@klypwise/shared';
 import { useMemo, useState } from 'react';
 import type { EditorAction } from '../editor/editorState';
 import {
@@ -67,7 +67,7 @@ export function EditorCaptionPanel({
 }: EditorCaptionPanelProps) {
   const [profanityDismissed, setProfanityDismissed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('clipper.captions.profanityHintDismissed') === '1';
+      return window.localStorage.getItem('klypwise.captions.profanityHintDismissed') === '1';
     } catch {
       return false;
     }
@@ -92,7 +92,7 @@ export function EditorCaptionPanel({
   const handleDismissProfanity = () => {
     setProfanityDismissed(true);
     try {
-      window.localStorage.setItem('clipper.captions.profanityHintDismissed', '1');
+      window.localStorage.setItem('klypwise.captions.profanityHintDismissed', '1');
     } catch {
       // Ignore storage errors cleanly
     }

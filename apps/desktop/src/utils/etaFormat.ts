@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import type { JobEventEta, JobEventRate } from '../ipc/bindings';
 
 function formatDecimalLocale(value: number, decimals: number, locale: SupportedLocale): string {

@@ -4,7 +4,7 @@ import type {
   Composition,
   Rect,
   SourceTranscript,
-} from '@clipper-helper/shared';
+} from '@klypwise/shared';
 import {
   applyPresetStyleModel,
   deleteCaptionWordModel,

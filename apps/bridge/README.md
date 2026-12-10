@@ -1,6 +1,6 @@
-# ClipperHelper Embed Bridge
+# Klypwise Embed Bridge
 
-Host-agnostic static YouTube embed bridge for ClipperHelper (`D-13`, `SECURITY.md §9`, `S2-preview.md`).
+Host-agnostic static YouTube embed bridge for Klypwise (`D-13`, `SECURITY.md §9`, `S2-preview.md`).
 
 Provides an authentic HTTPS origin (`https://clipper-bridge.vercel.app`, moving to an owned custom domain in M5) and sends `Referrer-Policy: strict-origin-when-cross-origin` to YouTube's IFrame Player API (`https://www.youtube.com/iframe_api`), eliminating Error 153-class failures inside Tauri WebView2.
 
@@ -40,7 +40,7 @@ Provides an authentic HTTPS origin (`https://clipper-bridge.vercel.app`, moving 
 ## 3. Deploying & Rolling Back (Vercel / Cloudflare Pages)
 
 ### Production Deployment (Git-Connected Vercel Project)
-1. In Vercel Dashboard, import the repository (`mdwipasha/clipper-helper`).
+1. In Vercel Dashboard, import the repository (`mdwipasha/klypwise`).
 2. Set **Root Directory** to `apps/bridge`.
 3. Set **Framework Preset** to `Other` (no build command needed; static files served directly).
 4. Keep **Output Directory** as `.` (`apps/bridge`).
@@ -60,16 +60,16 @@ Provides an authentic HTTPS origin (`https://clipper-bridge.vercel.app`, moving 
      vercel --local-config vercel.dev.json
      ```
   2. Or deploy to a separate dev Vercel project (`--prod`) using `vercel.dev.json`.
-- Then run `pnpm tauri dev` from the **same** PowerShell session with `$env:CLIPPER_BRIDGE_URL` set to that public dev URL:
+- Then run `pnpm tauri dev` from the **same** PowerShell session with `$env:KLYPWISE_BRIDGE_URL` set to that public dev URL:
   ```powershell
-  $env:CLIPPER_BRIDGE_URL = "https://<your-public-dev-bridge>.vercel.app"
+  $env:KLYPWISE_BRIDGE_URL = "https://<your-public-dev-bridge>.vercel.app"
   pnpm tauri dev
   ```
 - **To test directly against production `https://clipper-bridge.vercel.app`**, build and launch the bundled app (which runs at `http://tauri.localhost`, matching `vercel.json` `frame-ancestors`):
   ```powershell
-  $env:CLIPPER_MIN_MANIFEST_SEQUENCE = "1"
-  pnpm --filter @clipper-helper/desktop tauri build --no-bundle
-  .\apps\desktop\src-tauri\target\release\clipper-helper-desktop.exe
+  $env:KLYPWISE_MIN_MANIFEST_SEQUENCE = "1"
+  pnpm --filter @klypwise/desktop tauri build --no-bundle
+  .\apps\desktop\src-tauri\target\release\klypwise-desktop.exe
   ```
 - **Never** merge `vercel.dev.json` origins into production `vercel.json`.
 

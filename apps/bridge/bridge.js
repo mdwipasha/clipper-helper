@@ -1,5 +1,5 @@
 /**
- * ClipperHelper Hardened Embed Bridge (Protocol v1)
+ * Klypwise Hardened Embed Bridge (Protocol v1)
  *
  * Host-agnostic YouTube embed relay running on an HTTPS origin with strict
  * handshake, origin allowlist, parent source validation, bounded schemas,
@@ -352,7 +352,7 @@
     }
   };
 
-  if (typeof document !== 'undefined' && document.head && !window.__CLIPPER_SKIP_YT_SCRIPT__) {
+  if (typeof document !== 'undefined' && document.head && !window.__KLYPWISE_SKIP_YT_SCRIPT__) {
     const tag = document.createElement('script');
     tag.src = 'https://www.youtube.com/iframe_api';
     tag.async = true;

@@ -1,4 +1,4 @@
-import { SupportedLocale, t } from '@clipper-helper/i18n';
+import { SupportedLocale, t } from '@klypwise/i18n';
 import { ClipboardEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppCommandError,

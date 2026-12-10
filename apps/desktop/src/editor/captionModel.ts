@@ -10,7 +10,7 @@ import {
   SourceTranscript,
   stripEmojiForMvp,
   TimelineSegment,
-} from '@clipper-helper/shared';
+} from '@klypwise/shared';
 
 export function transcriptCoversTimelineClient(
   transcript: SourceTranscript | null | undefined,

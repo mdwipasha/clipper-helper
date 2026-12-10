@@ -31,10 +31,10 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@clipper-helper/i18n':
+      '@klypwise/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
-      '@clipper-helper/shared':
+      '@klypwise/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@tauri-apps/api':
@@ -107,7 +107,7 @@ importers:
 
   packages/rules-engine:
     dependencies:
-      '@clipper-helper/shared':
+      '@klypwise/shared':
         specifier: workspace:*
         version: link:../shared
     devDependencies:

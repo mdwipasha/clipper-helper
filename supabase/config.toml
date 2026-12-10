@@ -1,5 +1,5 @@
 # Supabase configuration for local development and CI testing
-project_id = "clipper-helper"
+project_id = "klypwise"
 
 [api]
 port = 54321
@@ -13,7 +13,7 @@ major_version = 15
 
 [auth]
 site_url = "http://localhost:3000"
-additional_redirect_urls = ["clipperhelper://auth/callback", "https://clipper-bridge.vercel.app"]
+additional_redirect_urls = ["klypwise://auth/callback", "https://clipper-bridge.vercel.app"]
 jwt_expiry = 3600
 enable_signup = true
 

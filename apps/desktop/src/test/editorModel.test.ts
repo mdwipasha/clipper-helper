@@ -1,4 +1,4 @@
-import type { Composition } from '@clipper-helper/shared';
+import type { Composition } from '@klypwise/shared';
 import { describe, expect, it } from 'vitest';
 import {
   centerCropRect,

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { enTranslations, idTranslations, t } from '@clipper-helper/i18n';
+import { enTranslations, idTranslations, t } from '@klypwise/i18n';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -9,7 +9,7 @@ const APP_TSX_PATH = path.resolve(__dirname, '../App.tsx');
 
 /**
  * Pure punctuation, icons, whitespace, and technical units that are intentionally
- * language-neutral in JSX text nodes (e.g. `←`, `↶`, `·`, `fps`, `×`, `CH`, `00:00:00`).
+ * language-neutral in JSX text nodes (e.g. `←`, `↶`, `·`, `fps`, `×`, `00:00:00`).
  */
 const ALLOWED_JSX_TEXT = new Set([
   '',
@@ -28,7 +28,6 @@ const ALLOWED_JSX_TEXT = new Set([
   '—',
   '9:16',
   '00:00:00',
-  'CH',
   'GB',
   'MB',
   'KB',

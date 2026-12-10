@@ -4,7 +4,7 @@ import { DEFAULT_LOCALE, t } from '../src/index.js';
 describe('i18n', () => {
   it('defaults to Indonesian (id)', () => {
     expect(DEFAULT_LOCALE).toBe('id');
-    expect(t('app.welcome')).toBe('Selamat datang di ClipperHelper');
+    expect(t('app.welcome')).toBe('Selamat datang di Klypwise');
   });
 
   it('interpolates parameters correctly', () => {
@@ -13,7 +13,7 @@ describe('i18n', () => {
   });
 
   it('falls back to English when Indonesian key is missing', () => {
-    expect(t('app.welcome', undefined, 'en')).toBe('Welcome to ClipperHelper');
+    expect(t('app.welcome', undefined, 'en')).toBe('Welcome to Klypwise');
   });
 
   it('returns key if not found in any locale', () => {

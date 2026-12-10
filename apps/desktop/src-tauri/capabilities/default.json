@@ -8,10 +8,7 @@
     "core:event:default",
     {
       "identifier": "opener:allow-open-path",
-      "allow": [
-        { "path": "$LOCALDATA/Klypwise/logs" },
-        { "path": "$LOCALDATA/Klypwise-Dev/logs" }
-      ]
+      "allow": [{ "path": "$LOCALDATA/Klypwise/logs" }, { "path": "$LOCALDATA/Klypwise-Dev/logs" }]
     },
     "dialog:allow-open",
     "dialog:allow-save"
