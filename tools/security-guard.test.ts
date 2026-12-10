@@ -76,15 +76,15 @@ describe('Security Baseline Guard', () => {
     expect(assetProtocol.enable).toBe(true);
     expect(Array.isArray(assetProtocol.scope)).toBe(true);
     expect(assetProtocol.scope).toEqual([
-      '$LOCALAPPDATA/ClipperHelper/cache/**',
-      '$LOCALAPPDATA/ClipperHelper/projects/**',
-      '$LOCALAPPDATA/ClipperHelper-Dev/cache/**',
-      '$LOCALAPPDATA/ClipperHelper-Dev/projects/**',
+      '$LOCALAPPDATA/Klypwise/cache/**',
+      '$LOCALAPPDATA/Klypwise/projects/**',
+      '$LOCALAPPDATA/Klypwise-Dev/cache/**',
+      '$LOCALAPPDATA/Klypwise-Dev/projects/**',
     ]);
 
     for (const entry of assetProtocol.scope) {
       expect(entry).toMatch(
-        /^(\$LOCALAPPDATA|%LOCALAPPDATA%)[/\\]ClipperHelper(-Dev)?[/\\](cache|projects)[/\\]\*\*$/
+        /^(\$LOCALAPPDATA|%LOCALAPPDATA%)[/\\]Klypwise(-Dev)?[/\\](cache|projects)[/\\]\*\*$/
       );
       expect(entry).not.toContain('..');
     }
@@ -104,10 +104,7 @@ describe('Security Baseline Guard', () => {
       'core:event:default',
       {
         identifier: 'opener:allow-open-path',
-        allow: [
-          { path: '$LOCALDATA/ClipperHelper/logs' },
-          { path: '$LOCALDATA/ClipperHelper-Dev/logs' },
-        ],
+        allow: [{ path: '$LOCALDATA/Klypwise/logs' }, { path: '$LOCALDATA/Klypwise-Dev/logs' }],
       },
       'dialog:allow-open',
       'dialog:allow-save',
@@ -238,7 +235,7 @@ describe('Security Baseline Guard', () => {
   it('asserts dev commands are absent from release binary if built', () => {
     const releaseExePath = path.resolve(
       __dirname,
-      '../apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe'
+      '../apps/desktop/src-tauri/target/release/klypwise-desktop.exe'
     );
     if (fs.existsSync(releaseExePath)) {
       const buffer = fs.readFileSync(releaseExePath);
@@ -261,7 +258,7 @@ describe('Security Baseline Guard', () => {
       expect(str.includes('dev_clear_custom_ffmpeg')).toBe(false);
       expect(str.includes('dev_import_fixture_project')).toBe(false);
       expect(str.includes('find_node_executable')).toBe(false);
-      expect(str.includes('CLIPPER_DEV_NODE_PATH')).toBe(false);
+      expect(str.includes('KLYPWISE_DEV_NODE_PATH')).toBe(false);
       expect(str.includes('fnm_multishells')).toBe(false);
       expect(str.includes('NVM_HOME')).toBe(false);
       expect(str.includes('where.exe')).toBe(false);
@@ -327,11 +324,11 @@ describe('Security Baseline Guard', () => {
     }
     const releaseExePath = path.resolve(
       repoRoot,
-      'apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe'
+      'apps/desktop/src-tauri/target/release/klypwise-desktop.exe'
     );
     if (fs.existsSync(releaseExePath)) {
       const str = fs.readFileSync(releaseExePath).toString('latin1');
-      expect(str).not.toContain('clipper-manifest-dev');
+      expect(str).not.toContain('klypwise-manifest-dev');
       expect(str).not.toContain(ED25519_PKCS8_HEX_PREFIX);
       expect(str).not.toContain(ED25519_PKCS8_B64_PREFIX);
     }
@@ -590,4 +587,98 @@ describe('Security Baseline Guard', () => {
       expect(notices).toContain(f.sourceUrl);
     }
   });
+
+  it('enforces the R0 rebrand guard (fails if old brand names appear outside historical/rename allowlist)', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+    const trackedFiles = execSync('git ls-files', { encoding: 'utf8', cwd: repoRoot })
+      .split('\n')
+      .map((f: string) => f.trim())
+      .filter(Boolean);
+
+    const BANNED_PATTERNS: Array<{ label: string; re: RegExp }> = [
+      { label: 'PascalCase product name', re: new RegExp('Clipper' + 'Helper') },
+      { label: 'Spaced product name', re: new RegExp('Clipper' + ' Helper') },
+      { label: 'Kebab slug', re: new RegExp('clipper' + '-helper') },
+      { label: 'Snake slug', re: new RegExp('clipper' + '_helper') },
+      { label: 'Env var prefix', re: new RegExp('\\bCLIPPER' + '_') },
+      { label: 'Lowercase joined name', re: new RegExp('clipper' + 'helper', 'i') },
+      { label: 'Old report ID prefix', re: /(?<![A-Za-z0-9_-])CH-(?=[A-Z0-9<]{2,})/ },
+    ];
+
+    const isAllowedFile = (rel: string): boolean => {
+      if (rel === 'tools/security-guard.test.ts') return true;
+      if (rel.startsWith('docs/benchmarks/')) return true;
+      if (rel.startsWith('spikes/')) return true;
+      return false;
+    };
+
+    const isAllowedRenameNoteLine = (rel: string, line: string): boolean => {
+      if (line.includes('Written before the rename from')) return true;
+      if (rel === 'docs/DESIGN.md' && /rename note|before the rename/i.test(line)) return true;
+      if (
+        rel === 'docs/runbooks/release.md' &&
+        /Side-by-side|uninstall.*old|legacy|before upgrading/i.test(line)
+      ) {
+        return true;
+      }
+      if (
+        rel === 'apps/desktop/src-tauri/installer/nsis-hooks.nsh' &&
+        line.trimStart().startsWith(';')
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const scanExtensions =
+      /\.(ts|tsx|js|mjs|cjs|rs|toml|json|md|yml|yaml|txt|nsh|wsb|ps1|html|svg|sql)$/i;
+
+    for (const rel of trackedFiles) {
+      if (isAllowedFile(rel) || !scanExtensions.test(rel)) continue;
+      const abs = path.join(repoRoot, rel);
+      if (!fs.existsSync(abs)) continue;
+      const raw = fs.readFileSync(abs, 'utf8');
+      if (!BANNED_PATTERNS.some(({ re }) => re.test(raw))) continue;
+      const lines = raw.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        if (isAllowedRenameNoteLine(rel, line)) return;
+        for (const { label, re } of BANNED_PATTERNS) {
+          expect(
+            re.test(line),
+            `Old brand name (${label}) found in ${rel}:${idx + 1}: ${line.trim()}`
+          ).toBe(false);
+        }
+      });
+    }
+
+    // Also ensure docs/benchmarks markdown files carry the top historical rename note
+    const benchDir = path.join(repoRoot, 'docs', 'benchmarks');
+    for (const entry of fs.readdirSync(benchDir)) {
+      if (!entry.endsWith('.md')) continue;
+      const text = fs.readFileSync(path.join(benchDir, entry), 'utf8');
+      expect(
+        text.split(/\r?\n/).slice(0, 5).join('\n'),
+        `docs/benchmarks/${entry} must carry the historical rename note near the top`
+      ).toContain('Written before the rename');
+    }
+
+    // Also scan release frontend bundle & release binary if present
+    const distAssetsDir = path.resolve(repoRoot, 'apps/desktop/dist/assets');
+    if (fs.existsSync(distAssetsDir)) {
+      for (const jsFile of fs.readdirSync(distAssetsDir).filter((f) => f.endsWith('.js'))) {
+        const bundle = fs.readFileSync(path.join(distAssetsDir, jsFile), 'utf8');
+        expect(bundle).not.toMatch(new RegExp('Clipper' + 'Helper'));
+        expect(bundle).not.toContain('CH-1111');
+      }
+    }
+    const releaseExePath = path.resolve(
+      repoRoot,
+      'apps/desktop/src-tauri/target/release/klypwise-desktop.exe'
+    );
+    if (fs.existsSync(releaseExePath)) {
+      const str = fs.readFileSync(releaseExePath).toString('latin1');
+      expect(str).not.toMatch(new RegExp('Clipper' + 'Helper(-Dev)?'));
+      expect(str).not.toContain('clipper' + '-manifest-dev');
+    }
+  }, 30_000);
 });

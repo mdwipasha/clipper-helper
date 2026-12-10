@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       manifest_owner:
-        description: 'GitHub owner/org hosting clipper-helper-releases'
+        description: 'GitHub owner/org hosting klypwise-releases'
         required: true
         default: 'mdwipasha'
         type: string
@@ -23,6 +23,11 @@ on:
         required: false
         default: '320'
         type: string
+      dry_run:
+        description: 'Dry run (build, smoke-test, summarize metrics, upload workflow artifact, skip creating Draft Release)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -32,8 +37,8 @@ jobs:
     name: Build & Draft Release (Bundled Unsigned NSIS)
     runs-on: windows-latest
     env:
-      CLIPPER_MANIFEST_OWNER: ${{ inputs.manifest_owner }}
-      CLIPPER_MIN_MANIFEST_SEQUENCE: ${{ inputs.manifest_sequence }}
+      KLYPWISE_MANIFEST_OWNER: ${{ inputs.manifest_owner }}
+      KLYPWISE_MIN_MANIFEST_SEQUENCE: ${{ inputs.manifest_sequence }}
 
     steps:
       - name: Checkout repository
@@ -78,28 +83,41 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $argsList = @('tools/src/fetch-pinned-components.js', '--bundled-resources', '--owner', $env:CLIPPER_MANIFEST_OWNER)
+          $argsList = @('tools/src/fetch-pinned-components.js', '--bundled-resources', '--owner', $env:KLYPWISE_MANIFEST_OWNER)
           if ('${{ inputs.include_base_model }}' -eq 'true') {
             $argsList += '--include-base-model'
-            'CLIPPER_BUNDLED_COMPONENTS=yt-dlp,qjs,ffmpeg,whisper-cli,ggml-small-q5_1.bin,ggml-base.bin' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+            'KLYPWISE_BUNDLED_COMPONENTS=yt-dlp,qjs,ffmpeg,whisper-cli,ggml-small-q5_1.bin,ggml-base.bin' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
           }
           & node @argsList
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run release profile smoke tests
+        shell: pwsh
         working-directory: apps/desktop/src-tauri
         run: |
+          $ErrorActionPreference = 'Stop'
           cargo test --release --lib manifest::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release --lib updater::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release --lib net::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release --lib bundled_manifest::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bmFile = Get-ChildItem -Path 'target/release/build' -Filter 'bundled-components.json' -Recurse -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $bmFile) { throw 'bundled-components.json not found in target/release/build' }
+          $bm = Get-Content -Raw $bmFile.FullName | ConvertFrom-Json
+          $entryCount = @($bm.components).Count
+          "BUNDLED_COMPONENT_COUNT=$entryCount" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+          Write-Host "Embedded bundled-components.json entries: $entryCount ($($bm.components.component -join ', '))"
 
       - name: Build bundled unsigned NSIS installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          pnpm --filter @clipper-helper/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
+          pnpm --filter @klypwise/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sw.Stop()
           $secs = [Math]::Round($sw.Elapsed.TotalSeconds, 1)
@@ -129,7 +147,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pattern = 'BEGIN .*PRIVATE KEY|manifest-signing-private|clipper-manifest-priv|clipper-manifest-secret'
+          $pattern = 'BEGIN .*PRIVATE KEY|manifest-signing-private|klypwise-manifest-priv|klypwise-manifest-secret|clipper-manifest-'
           $matches = git ls-files | Select-String -Pattern $pattern
           if ($matches) {
             Write-Error "Private key material detected in tracked files:`n$($matches | Out-String)"
@@ -192,6 +210,7 @@ jobs:
             "| Size budget | ${{ inputs.max_installer_mb }} MiB |",
             "| Extracted install footprint | $($env:INSTALL_FOOTPRINT_MIB) MiB ($($env:INSTALL_FOOTPRINT_BYTES) bytes) |",
             "| Build duration | $($env:BUILD_DURATION_SECONDS) s |",
+            "| Bundled entries embedded | $($env:BUNDLED_COMPONENT_COUNT) |",
             "| Includes ``ggml-base.bin`` | ${{ inputs.include_base_model }} |",
             "| Installer SHA-256 | ``$($env:INSTALLER_SHA256)`` |"
           )
@@ -200,20 +219,21 @@ jobs:
       - name: Upload release artifacts to workflow
         uses: actions/upload-artifact@v4
         with:
-          name: clipper-helper-bundled-nsis-${{ env.RELEASE_VERSION }}
+          name: klypwise-bundled-nsis-${{ env.RELEASE_VERSION }}
           path: release-artifacts/
           if-no-files-found: error
 
       - name: Create or update DRAFT GitHub Release
+        if: inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
-          $title = "ClipperHelper $tag (Bundled Beta - Unsigned)"
+          $title = "Klypwise $tag (Bundled Beta - Unsigned)"
           $notesLines = @(
-            "ClipperHelper $tag (self-contained bundled pre-release, **unsigned** Windows per-user NSIS installer; seluruh komponen inti dan model ``ggml-small-q5_1.bin`` sudah termasuk di dalam installer).",
+            "Klypwise $tag (self-contained bundled pre-release, **unsigned** Windows per-user NSIS installer; seluruh komponen inti dan model ``ggml-small-q5_1.bin`` sudah termasuk di dalam installer).",
             "",
             "### Verifikasi Checksum Sebelum Menjalankan Installer",
             "1. Unduh ``.exe``, ``SHA256SUMS.txt``, dan ``verify-installer.ps1`` ke folder yang sama.",

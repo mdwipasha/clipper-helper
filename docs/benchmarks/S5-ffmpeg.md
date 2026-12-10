@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Spike S5 — Production FFmpeg Build & Licensing / Compliance
 
 > **Document status:** S5 Completed (2026-11-20).  

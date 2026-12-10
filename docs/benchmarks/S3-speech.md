@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Spike S3 — Speech-to-Text on Reference R1 (Indonesian First)
 
 **Date:** 2026-11-21  

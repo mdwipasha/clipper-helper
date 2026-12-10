@@ -27,7 +27,7 @@ export async function verifySingleComponentUrl({
   const resp = await fetch(url, {
     method: headOnly ? 'HEAD' : 'GET',
     redirect: 'follow',
-    headers: { 'User-Agent': 'ClipperHelper-ManifestVerifier/1.0' },
+    headers: { 'User-Agent': 'Klypwise-ManifestVerifier/1.0' },
   });
 
   if (!resp.ok) {

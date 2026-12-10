@@ -72,7 +72,7 @@ jobs:
     name: Lint, Test & Build (Windows)
     runs-on: windows-latest
     env:
-      CLIPPER_MIN_MANIFEST_SEQUENCE: '1'
+      KLYPWISE_MIN_MANIFEST_SEQUENCE: '1'
 
     steps:
       - name: Checkout repository
@@ -105,7 +105,7 @@ jobs:
       - name: Verify Tauri version parity (GATE)
         shell: powershell
         run: |
-          $info = pnpm --filter @clipper-helper/desktop tauri info
+          $info = pnpm --filter @klypwise/desktop tauri info
           $cleanInfo = $info | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' }
           $infoText = $cleanInfo -join "`n"
           Write-Host $infoText
@@ -174,7 +174,7 @@ jobs:
           $cleanInfo = if (Test-Path "tauri-reports/tauri-info.txt") {
             Get-Content -Path "tauri-reports/tauri-info.txt" -Encoding UTF8
           } else {
-            $raw = pnpm --filter @clipper-helper/desktop tauri info
+            $raw = pnpm --filter @klypwise/desktop tauri info
             $raw | ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' }
           }
 
@@ -250,12 +250,12 @@ jobs:
 
       - name: Real-Binary Capability Tests (SidecarSupervisor)
         env:
-          CLIPPER_REQUIRE_REAL_COMPONENTS: '1'
+          KLYPWISE_REQUIRE_REAL_COMPONENTS: '1'
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test real_components_capabilities
 
       - name: Run M1.8 A/V Sync & E2E Pipeline Tests
         env:
-          CLIPPER_REQUIRE_REAL_COMPONENTS: '1'
+          KLYPWISE_REQUIRE_REAL_COMPONENTS: '1'
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test sync_e2e_tests -- --nocapture
 
       - name: Rust Unit Tests (Release Profile)
@@ -265,12 +265,12 @@ jobs:
         run: node tools/src/check-manifest-sequence.js
 
       - name: Build Tauri Desktop App (Release, Unsigned)
-        run: pnpm --filter @clipper-helper/desktop tauri build --no-bundle
+        run: pnpm --filter @klypwise/desktop tauri build --no-bundle
 
       - name: Release Binary Smoke Test
         shell: powershell
         run: |
-          $binPath = "apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe"
+          $binPath = "apps/desktop/src-tauri/target/release/klypwise-desktop.exe"
           if (!(Test-Path $binPath)) {
             Write-Error "Release binary not found at $binPath"
             exit 1
@@ -285,7 +285,7 @@ jobs:
           $privHexPrefix = "302e0201" + "00300506032b657004220420"
           $privB64Prefix = "MC4CAQAw" + "BQYDK2VwBCIE"
           $privPemMarker = "BEGIN PRIVATE" + " KEY"
-          $devCmds = @("dev_run_fake_sidecar", "dev_get_system_info", "dev_reset_workspace", "dev_install_component", "dev_rollback_component", "dev_retry_quarantined_component", "dev_reset_manifest_sequence_floor", "dev_set_custom_ffmpeg", "dev_import_fixture_project", "find_node_executable", "CLIPPER_DEV_NODE_PATH", "fnm_multishells", "NVM_HOME", "where.exe", "clipper-manifest-dev", $privHexPrefix, $privB64Prefix, $privPemMarker)
+          $devCmds = @("dev_run_fake_sidecar", "dev_get_system_info", "dev_reset_workspace", "dev_install_component", "dev_rollback_component", "dev_retry_quarantined_component", "dev_reset_manifest_sequence_floor", "dev_set_custom_ffmpeg", "dev_import_fixture_project", "find_node_executable", "KLYPWISE_DEV_NODE_PATH", "fnm_multishells", "NVM_HOME", "where.exe", "klypwise-manifest-dev", $privHexPrefix, $privB64Prefix, $privPemMarker)
           foreach ($cmd in $devCmds) {
             if ($content.Contains($cmd)) {
               Write-Error "Security guard violation: forbidden token '$cmd' detected in release binary!"
@@ -297,8 +297,8 @@ jobs:
       - name: Upload Desktop Binary Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: clipper-helper-desktop-binary
-          path: apps/desktop/src-tauri/target/release/clipper-helper-desktop.exe
+          name: klypwise-desktop-binary
+          path: apps/desktop/src-tauri/target/release/klypwise-desktop.exe
           if-no-files-found: error
 
   bundled-installer-check:
@@ -356,7 +356,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          pnpm --filter @clipper-helper/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
+          pnpm --filter @klypwise/desktop tauri build --bundles nsis --config src-tauri/tauri.bundled.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sw.Stop()
           "BUILD_DURATION_SECONDS=$([Math]::Round($sw.Elapsed.TotalSeconds, 1))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8

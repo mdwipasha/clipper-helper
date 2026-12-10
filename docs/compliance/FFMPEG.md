@@ -8,12 +8,12 @@
 
 ## 1. Compliance Statement & Legal Posture
 
-Clipper Helper distributes FFmpeg as an independent, standalone executable package under the **GNU Lesser General Public License version 3 (LGPLv3)**.
+Klypwise distributes FFmpeg as an independent, standalone executable package under the **GNU Lesser General Public License version 3 (LGPLv3)**.
 
 To strictly preserve software freedom and satisfy all legal obligations under LGPLv3:
 1. **No GPL Code:** FFmpeg is compiled strictly **without** `--enable-gpl` or `--enable-nonfree`. No GPL libraries (such as `libx264`, `libx265`, or `libfdk_aac`) are included.
 2. **Effective License is LGPLv3:** The build includes `--enable-version3`, which applies the terms of LGPLv3 (and by reference GPLv3).
-3. **Out-of-Process Execution Boundary:** Clipper Helper does **not** link against FFmpeg libraries (`libavcodec`, `libavformat`, etc.) at compile time, nor does it load them dynamically via FFI. FFmpeg is executed strictly as a separate operating system process via argument arrays inside a Windows Job Object.
+3. **Out-of-Process Execution Boundary:** Klypwise does **not** link against FFmpeg libraries (`libavcodec`, `libavformat`, etc.) at compile time, nor does it load them dynamically via FFI. FFmpeg is executed strictly as a separate operating system process via argument arrays inside a Windows Job Object.
 4. **Source Code Availability:** The complete corresponding source code for the exact binary build distributed to users is mirrored and hosted permanently on Cloudflare R2.
 5. **User Replacement Rights (Anti-Tivoization / LGPLv3 §6):** End-users are provided full technical ability and documentation to replace the bundled FFmpeg binaries and DLLs with their own custom versions without breaking the application.
 
@@ -163,61 +163,61 @@ To comply with LGPLv3 Section 6(a) and ensure that source code remains available
 1. **Upstream Source Mirrors:**
    - Official upstream tarball: `https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz`
    - BtbN build scripts commit: `https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-11-19-12-39`
-2. **Clipper Helper Infrastructure Mirror (Cloudflare R2):**
+2. **Klypwise Infrastructure Mirror (Cloudflare R2):**
    - Every binary package distributed via the signed component manifest is accompanied by an exact source tarball stored on Cloudflare R2:
-     `https://cdn.clipperhelper.com/sources/ffmpeg/ffmpeg-n9.0.2-58-g8c7ef49002-source.tar.xz`
+     `https://cdn.klypwise.com/sources/ffmpeg/ffmpeg-n9.0.2-58-g8c7ef49002-source.tar.xz`
    - The SHA-256 checksum of the source archive is published in `THIRD_PARTY_NOTICES.md` and in the component manifest.
 3. **Written Offer:**
-   - Any user can download the corresponding source code directly from the CDN link or request a copy by contacting `support@clipperhelper.com`.
+   - Any user can download the corresponding source code directly from the CDN link or request a copy by contacting `support@klypwise.com`.
 
 ---
 
 ## 5. Architectural Process Boundary Rules
 
-To ensure that Clipper Helper and FFmpeg remain legally distinct and independent works:
+To ensure that Klypwise and FFmpeg remain legally distinct and independent works:
 
 1. **Process Isolation (`std::process::Command`):**
    - FFmpeg and ffprobe are invoked exclusively via standard operating system process spawning.
    - All invocations pass typed argument arrays (`&[&str]`). Shell strings (`cmd.exe /c` or PowerShell string expansion) are strictly forbidden (`AGENTS.md §1.7`).
 2. **No Memory Sharing / No FFI:**
-   - No C header files from FFmpeg (`libavformat/*.h`, `libavcodec/*.h`) are included in Clipper Helper's Rust or TypeScript codebases.
+   - No C header files from FFmpeg (`libavformat/*.h`, `libavcodec/*.h`) are included in Klypwise's Rust or TypeScript codebases.
    - No Rust FFI bindings (e.g. `ffmpeg-sys` or `ffmpeg-next`) are linked.
 3. **Standard Input/Output Communication:**
    - Progress and diagnostics are read solely via redirected standard error (`stderr`) and parsed by `sidecars/ffmpeg/progress.rs`.
-   - Video frames are never transferred via shared memory; inputs and outputs are standard file paths managed within the workspace sandbox (`%LOCALAPPDATA%\ClipperHelper\`).
+   - Video frames are never transferred via shared memory; inputs and outputs are standard file paths managed within the workspace sandbox (`%LOCALAPPDATA%\Klypwise\`).
 4. **Supervision via Windows Job Object:**
-   - Processes are assigned to a Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` to ensure that orphaned processes never linger if Clipper Helper crashes or exits.
+   - Processes are assigned to a Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` to ensure that orphaned processes never linger if Klypwise crashes or exits.
 
 ---
 
 ## 6. End-User Binary Replacement Instructions (LGPLv3 §6)
 
-In accordance with LGPLv3 user modification rights, users have the right to modify or replace the FFmpeg binaries used by Clipper Helper.
+In accordance with LGPLv3 user modification rights, users have the right to modify or replace the FFmpeg binaries used by Klypwise.
 
 ### Procedure for Replacing FFmpeg:
 
-1. **Exit Clipper Helper:**
-   Ensure Clipper Helper is completely closed and no background jobs are running.
+1. **Exit Klypwise:**
+   Ensure Klypwise is completely closed and no background jobs are running.
 
 2. **Locate the Sidecar Directory:**
    Open Windows File Explorer and navigate to:
    ```
-   %LOCALAPPDATA%\ClipperHelper\bin\ffmpeg\
+   %LOCALAPPDATA%\Klypwise\bin\ffmpeg\
    ```
-   *(Full path typically: `C:\Users\<Username>\AppData\Local\ClipperHelper\bin\ffmpeg\`)*
+   *(Full path typically: `C:\Users\<Username>\AppData\Local\Klypwise\bin\ffmpeg\`)*
 
 3. **Enable "Use custom FFmpeg" Setting (Integrity Check Bypass):**
-   Clipper Helper by default enforces SHA-256 binary integrity verification on all sidecars at startup (`SECURITY §9`). To reconcile this security control with LGPLv3 §6 user replacement rights:
+   Klypwise by default enforces SHA-256 binary integrity verification on all sidecars at startup (`SECURITY §9`). To reconcile this security control with LGPLv3 §6 user replacement rights:
    - Navigate to **Settings > Advanced > Sidecars**.
    - Enable **"Use custom FFmpeg"** (expert setting, off by default).
-   - Alternatively, edit `%LOCALAPPDATA%\ClipperHelper\app_config.json` and set `"use_custom_ffmpeg": true`.
+   - Alternatively, edit `%LOCALAPPDATA%\Klypwise\app_config.json` and set `"use_custom_ffmpeg": true`.
    - **Scope & Safety Invariant:** When enabled, the app skips startup SHA-256 integrity verification **exclusively for the FFmpeg sidecar (`ffmpeg.exe`, `ffprobe.exe`, and shared DLLs)**. It shows a persistent in-app warning banner ("Peringatan: FFmpeg kustom sedang aktif. Validasi integritas dinonaktifkan.") and logs the override into diagnostics. This setting **never** applies to other sidecars (`yt-dlp.exe`, `qjs.exe`, `whisper.exe`, speech models), which remain strictly integrity-verified against signed manifests.
 
 4. **Replace the Executables and DLLs:**
    Replace `ffmpeg.exe`, `ffprobe.exe`, and any associated shared DLLs (`avcodec-*.dll`, `avfilter-*.dll`, etc.) with your own custom-built binaries.
 
 5. **Requirements for Custom Builds:**
-   To ensure compatibility with Clipper Helper's timeline engine and subtitle burn-in:
+   To ensure compatibility with Klypwise's timeline engine and subtitle burn-in:
    - Must support `ass` and `subtitles` filters (compiled with `libass` and `libfreetype`).
    - Must support required codecs (`h264`, `aac`, `opus`, `vp9`, `av1`).
    - Must support hardware encoders (`h264_mf`, `h264_nvenc`, `h264_amf`, or `h264_qsv`).
@@ -225,24 +225,24 @@ In accordance with LGPLv3 user modification rights, users have the right to modi
    - Must NOT rely on GPL-only filters (see `docs/benchmarks/gpl-filters-denylist.txt`).
 
 6. **Locking Component Updates:**
-   To prevent Clipper Helper's background component updater from overwriting your custom build:
-   - In `%LOCALAPPDATA%\ClipperHelper\app_config.json`, ensure `"lock_ffmpeg_version": true`.
+   To prevent Klypwise's background component updater from overwriting your custom build:
+   - In `%LOCALAPPDATA%\Klypwise\app_config.json`, ensure `"lock_ffmpeg_version": true`.
 
 7. **Verification:**
-   Open Clipper Helper and navigate to **Settings > Diagnostics > Verify Sidecars**. The app will execute `ffmpeg -version` and display your custom build version and active configuration in the diagnostics panel.
+   Open Klypwise and navigate to **Settings > Diagnostics > Verify Sidecars**. The app will execute `ffmpeg -version` and display your custom build version and active configuration in the diagnostics panel.
 
 ---
 
 ## 7. `libopenh264` Patent Policy & Posture
 
-Although `libopenh264` is compiled into the candidate BtbN release build (`--enable-libopenh264`), Clipper Helper treats it as **UNAPPROVED** pending written legal opinion:
+Although `libopenh264` is compiled into the candidate BtbN release build (`--enable-libopenh264`), Klypwise treats it as **UNAPPROVED** pending written legal opinion:
 
 1. **Cisco Patent Grant Scope:**
    Cisco's official statement and patent license grant for OpenH264 specifies that Cisco absorbs MPEG LA (Via LA) licensing fees **only for binary modules downloaded directly from Cisco's official servers**.
 2. **Third-Party Compilation Risk:**
    Compiling OpenH264 directly from source into a distributed third-party binary (such as BtbN's MinGW cross-build) does not automatically inherit Cisco's patent royalty indemnification. Distributing such a binary may expose distributors to patent royalty claims under the AVC Patent Portfolio.
 3. **Operational Enforcement:**
-   - `libopenh264` is strictly **excluded** from Clipper Helper's encoder selection chain.
+   - `libopenh264` is strictly **excluded** from Klypwise's encoder selection chain.
    - The encoder fallback chain is strictly: `h264_nvenc → h264_qsv → h264_amf → h264_mf → E_ENCODER_UNAVAILABLE`.
    - `libopenh264` will not be invoked unless approved by qualified patent counsel.
 

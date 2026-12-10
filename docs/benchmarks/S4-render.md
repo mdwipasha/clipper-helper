@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Spike S4 — Render Pipeline, Encoders, ASS Captions, Export Speed
 
 > **Document status:** S4b Completed (2026-11-21; validity gaps resolved, objective VMAF/SSIM/PSNR vs scaled source measured, operational fallback/cancellation/disk/loudness validated).  

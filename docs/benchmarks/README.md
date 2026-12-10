@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Benchmark Reference & Hardware Environments
 
 ## 1. Reference Machine R1 (and Provenance Audit)

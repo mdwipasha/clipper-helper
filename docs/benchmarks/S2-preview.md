@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Spike S2 Benchmark: Video Preview & YouTube Embed Bridge
 
 **Date:** 2026-11-23  

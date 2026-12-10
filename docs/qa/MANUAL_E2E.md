@@ -7,7 +7,7 @@ Use this manual checklist to validate the full desktop application on a clean or
 ## 1. Startup, Storage & Components (M1.1d-lite)
 
 1. Launch the desktop app for the first time on a clean workspace.
-   - **Expected:** Workspace directory initializes cleanly (`clipper.db`, `bin/`, `models/`, `cache/`, `projects/`), hardware defaults show RAM-selected speech model (`small-q5_1` for `>= 8 GB` RAM, `base` otherwise), and DataRoot can be moved in **Komponen / Pengaturan** if `C:` is low.
+   - **Expected:** Workspace directory initializes cleanly (`klypwise.db`, `bin/`, `models/`, `cache/`, `projects/`), hardware defaults show RAM-selected speech model (`small-q5_1` for `>= 8 GB` RAM, `base` otherwise), and DataRoot can be moved in **Komponen / Pengaturan** if `C:` is low.
 2. Open **Komponen** and install `ffmpeg`, `yt-dlp`, `qjs`, `whisper-cli`, and the active Whisper model.
    - **Expected:** Progress percentages, speed, and ETA display continuously; status flips to **Terpasang** after SHA-256 + capability verification.
 3. Delete one sidecar file (e.g. `whisper-cli.exe`) and retry an operation using it.
@@ -63,7 +63,7 @@ Use this manual checklist to validate the full desktop application on a clean or
 ## 7. Render, Export & Sync Visual Spot-Check (M1.7 & M1.8)
 
 1. Click **Ekspor** -> inspect confirmation dialog (`folder`, estimated size, estimated time, active encoder, beta notice) -> click **Mulai Ekspor**.
-   - **Expected:** Editor controls lock cleanly while `render -> verify -> finalize` runs; file saves atomically in `%USERPROFILE%\Videos\ClipperHelper\` with sanitized name and appears in Export History (**Buka Folder**, **Putar**).
+   - **Expected:** Editor controls lock cleanly while `render -> verify -> finalize` runs; file saves atomically in `%USERPROFILE%\Videos\Klypwise\` with sanitized name and appears in Export History (**Buka Folder**, **Putar**).
 2. Spot-check the exported `.mp4` in a player (`VLC` / `Movies & TV`):
    - **Visual caption check:** Inspect 5 words near the start, middle, and end — text matches your edits, stays inside safe margins, and tracks speech timing without drift.
    - **Fixture sync check:** Inspect `docs/benchmarks/M1.8-sync.md` and step frames on a rendered `fixture_a_avsync` clip in a media player: white/yellow 2-frame flashes align directly with beep onsets.

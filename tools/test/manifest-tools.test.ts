@@ -169,7 +169,7 @@ describe('Manifest Signer & Dev Server Tools', () => {
     const candidateBase = os.tmpdir().toLowerCase().startsWith(repoRoot.toLowerCase())
       ? os.homedir()
       : os.tmpdir();
-    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-keygen-test-'));
+    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'klypwise-keygen-test-'));
     try {
       const generated = generateProductionKeyPairs({ outDir: externalDir });
       expect(generated.map((g) => g.kid)).toEqual(['manifest-active', 'manifest-next']);
@@ -180,7 +180,7 @@ describe('Manifest Signer & Dev Server Tools', () => {
       }
 
       // Run CLI mode on a fresh external dir and verify stdout prints ONLY public keys, never private hex
-      const cliOutDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-keygen-cli-'));
+      const cliOutDir = fs.mkdtempSync(path.join(candidateBase, 'klypwise-keygen-cli-'));
       try {
         const keygenScript = path.resolve(__dirname, '../src/keygen.js');
         const stdout = execFileSync(process.execPath, [keygenScript, '--out-dir', cliOutDir], {
@@ -209,7 +209,7 @@ describe('Manifest Signer & Dev Server Tools', () => {
     const candidateBase = os.tmpdir().toLowerCase().startsWith(repoRoot.toLowerCase())
       ? os.homedir()
       : os.tmpdir();
-    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'clipper-beta-manifest-test-'));
+    const externalDir = fs.mkdtempSync(path.join(candidateBase, 'klypwise-beta-manifest-test-'));
 
     try {
       const [activeKey] = generateProductionKeyPairs({
@@ -306,13 +306,13 @@ describe('Manifest Signer & Dev Server Tools', () => {
       return;
     }
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipper-verify-ps1-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'klypwise-verify-ps1-'));
     try {
       const verifyScriptSrc = path.resolve(__dirname, '../verify-installer.ps1');
       const verifyScriptDst = path.join(tmpDir, 'verify-installer.ps1');
       fs.copyFileSync(verifyScriptSrc, verifyScriptDst);
 
-      const dummyExe = path.join(tmpDir, 'ClipperHelper_0.1.0-beta.1_x64-setup.exe');
+      const dummyExe = path.join(tmpDir, 'Klypwise_0.1.0-beta.1_x64-setup.exe');
       const payload = Buffer.from('beta0-dummy-nsis-payload');
       fs.writeFileSync(dummyExe, payload);
       const validSha = computeSha256(payload);
@@ -320,7 +320,7 @@ describe('Manifest Signer & Dev Server Tools', () => {
       const checksumFile = path.join(tmpDir, 'SHA256SUMS.txt');
       fs.writeFileSync(
         checksumFile,
-        `${validSha}  ClipperHelper_0.1.0-beta.1_x64-setup.exe\r\n`,
+        `${validSha}  Klypwise_0.1.0-beta.1_x64-setup.exe\r\n`,
         'utf8'
       );
 

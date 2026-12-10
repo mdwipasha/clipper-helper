@@ -1,5 +1,5 @@
 <Configuration>
-  <!-- ClipperHelper M1.9 / Beta 0 — Step 2: Online Windows Sandbox (YouTube Download & Live Update Check) -->
+  <!-- Klypwise M1.9 / Beta 0 — Step 2: Online Windows Sandbox (YouTube Download & Live Update Check) -->
   <!-- Run after completing offline first-launch checks in tools/beta0-sandbox.wsb. -->
   <VGpu>Disable</VGpu>
   <Networking>Enable</Networking>
@@ -7,12 +7,12 @@
   <MemoryInMB>8192</MemoryInMB>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>F:\coding\clipper-helper\release-artifacts</HostFolder>
-      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\ClipperHelper-Beta0</SandboxFolder>
+      <HostFolder>F:\coding\klypwise\release-artifacts</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\Klypwise-Beta0</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>explorer.exe C:\Users\WDAGUtilityAccount\Desktop\ClipperHelper-Beta0</Command>
+    <Command>explorer.exe C:\Users\WDAGUtilityAccount\Desktop\Klypwise-Beta0</Command>
   </LogonCommand>
 </Configuration>

@@ -131,7 +131,7 @@ Initial priors before first calibration or benchmark. Hardware encoders reconcil
 - Captions: "Membuat caption · model Small · sekitar 40 dtk lagi"
 - Render: "Merender video · frame 820 dari 1.800 · encoder NVIDIA (h264_nvenc) · sekitar 20 dtk lagi"
 - Ticket: "Memeriksa kredit… Export ini memakai 1 kredit (sisa 2)."
-- Done: "Selesai! File tersimpan di Videos\ClipperHelper. Buka folder · Salin caption & hashtag"
+- Done: "Selesai! File tersimpan di Videos\Klypwise. Buka folder · Salin caption & hashtag"
 
 ## 7. Cancel, pause, resume
 

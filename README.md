@@ -1,4 +1,4 @@
-# Clipper Helper (working title)
+# Klypwise
 
 A Windows desktop app that turns a YouTube livestream VOD into a campaign-ready vertical (9:16) clip in minutes.
 
@@ -8,7 +8,7 @@ Built for clippers who take part in clipping campaigns (Motionklip-style program
 
 ## Status
 
-**M1.9 Bundled Self-Contained Installer (`0.1.0-beta.1`) implemented on branch `m1.9`** (stacked on `beta0`, CI run `https://github.com/mdwipasha/clipper-helper/actions/runs/47082603501`; PR merge order & bases: `m1.7` → `main`, `m1.6` → `main`, `m1.8` → `main`, `beta0` → `main`, then retarget & merge `m1.9` → `main`): includes M1.0–M1.8 core local pipeline plus self-contained offline-first NSIS packaging via `tauri.bundled.conf.json` (`yt-dlp`, `qjs`, LGPL shared `ffmpeg`+`ffprobe`, `whisper-cli`, `ggml-small-q5_1.bin` bundled in `<install_dir>\resources\`, `licenses\` next to `.exe`, compile-time SHA-256 `bundled-components.json`, 3-tier resolver `custom` → `downloaded` → `bundled`, SQLite capability cache, offline Repair, optional `"Pembaruan komponen"` UI, explicit `1080×1920` export verification, one-time first-run notice, and **Tentang** page). Measured sizes: **`249.64 MiB`** installer / **`390.85 MiB`** installed footprint (default without `ggml-base.bin`), or **`372.36 MiB`** / **`531.94 MiB`** with `--include-base-model` (`+122.72 MiB` installer / `+141.09 MiB` footprint). **Next: friend feedback → M2.** When code and docs disagree, fix one of them **in the same PR**.
+**M1.9 Bundled Self-Contained Installer (`0.1.0-beta.1`) implemented on branch `m1.9`** (stacked on `beta0`, CI run `https://github.com/mdwipasha/klypwise/actions/runs/47082603501`; PR merge order & bases: `m1.7` → `main`, `m1.6` → `main`, `m1.8` → `main`, `beta0` → `main`, then retarget & merge `m1.9` → `main`): includes M1.0–M1.8 core local pipeline plus self-contained offline-first NSIS packaging via `tauri.bundled.conf.json` (`yt-dlp`, `qjs`, LGPL shared `ffmpeg`+`ffprobe`, `whisper-cli`, `ggml-small-q5_1.bin` bundled in `<install_dir>\resources\`, `licenses\` next to `.exe`, compile-time SHA-256 `bundled-components.json`, 3-tier resolver `custom` → `downloaded` → `bundled`, SQLite capability cache, offline Repair, optional `"Pembaruan komponen"` UI, explicit `1080×1920` export verification, one-time first-run notice, and **Tentang** page). Measured sizes: **`249.64 MiB`** installer / **`390.85 MiB`** installed footprint (default without `ggml-base.bin`), or **`372.36 MiB`** / **`531.94 MiB`** with `--include-base-model` (`+122.72 MiB` installer / `+141.09 MiB` footprint). **Next: friend feedback → M2.** When code and docs disagree, fix one of them **in the same PR**.
 
 ## Getting started (Windows 10/11 x64)
 
@@ -50,7 +50,7 @@ When running in development mode (`pnpm tauri dev`), the app renders an internal
 During beta/MVP, no telemetry or crash data is uploaded automatically over the network. To report an issue:
 1. Open the **Diagnostik** tab in the app (or click **Salin laporan** on the unexpected-exit banner if the app previously crashed).
 2. Type what you were doing in *"Apa yang sedang kamu lakukan?"* (optional) and verify the exact preview.
-3. Click **Salin laporan** (copies `≤ 100 KB` plain text/Markdown with a `CH-XXXX-XXXX` report ID) or **Simpan sebagai file .txt** (`≤ 1 MB`), and paste it to support.
+3. Click **Salin laporan** (copies `≤ 100 KB` plain text/Markdown with a `KW-XXXX-XXXX` report ID) or **Simpan sebagai file .txt** (`≤ 1 MB`), and paste it to support.
 - **Privacy & redaction:** Windows usernames/profile paths, emails, JWT/Bearer tokens, secrets/API keys, URL query strings/fragments, IP addresses, machine GUIDs/serials, and license keys are scrubbed across rotating log files (`<DataRoot>/logs/`, max 7 days / 20 MB), `error_events` (max 30 days / 500 rows), crash records, and the exported report. Video/audio content, transcripts, and full URLs are never included.
 
 ### Dependency Policy
@@ -61,7 +61,7 @@ During beta/MVP, no telemetry or crash data is uploaded automatically over the n
 ## Release process (M1.9 / Beta 0 self-contained unsigned packaging)
 
 1. **Key ceremony (offline on maintainer PC, once per rotation):** run `node tools/src/keygen.js --out-dir <EXTERNAL_DIR>` to generate `manifest-active` and `manifest-next` keys outside the repo; set public keys cleanly per [docs/runbooks/release.md](docs/runbooks/release.md). Private keys never enter Git or GitHub Actions.
-2. **Bundled seed resources & optional manifest updates:** run `node tools/src/fetch-pinned-components.js --bundled-resources` (verified by pinned SHA-256) to populate git-ignored `apps/desktop/src-tauri/resources/{components,models,licenses}/` (default: `yt-dlp`, `qjs`, LGPL `ffmpeg`, `whisper-cli`, `ggml-small-q5_1.bin`; `ggml-base.bin` only on `--include-base-model`, Silero VAD omitted). Optional updates and FFmpeg source/LGPL mirrors use `clipper-helper-releases` per [docs/runbooks/hosting.md](docs/runbooks/hosting.md) (`build-beta-manifest.js`, `verify-manifest-urls.js`).
+2. **Bundled seed resources & optional manifest updates:** run `node tools/src/fetch-pinned-components.js --bundled-resources` (verified by pinned SHA-256) to populate git-ignored `apps/desktop/src-tauri/resources/{components,models,licenses}/` (default: `yt-dlp`, `qjs`, LGPL `ffmpeg`, `whisper-cli`, `ggml-small-q5_1.bin`; `ggml-base.bin` only on `--include-base-model`, Silero VAD omitted). Optional updates and FFmpeg source/LGPL mirrors use `klypwise-releases` per [docs/runbooks/hosting.md](docs/runbooks/hosting.md) (`build-beta-manifest.js`, `verify-manifest-urls.js`).
 3. **Draft bundled NSIS installer (`release.yml`):** trigger **Build Unsigned Beta Release (Bundled NSIS)** via `workflow_dispatch` (no secrets needed). It populates bundled seed resources, compiles the unsigned per-user NSIS installer with overlay `apps/desktop/src-tauri/tauri.bundled.conf.json` (`downloadBootstrapper` for WebView2), runs `tools/smoke-bundled-installer.ps1` (size budget check, silent install `/S`, bundled tree & `licenses/` check, silent uninstall), checks private-key scans, generates `SHA256SUMS.txt` alongside `tools/verify-installer.ps1`, and uploads everything to a **Draft** GitHub Release (`249.64 MiB` installer / `390.85 MiB` installed footprint without `base`; `+122.72 MiB` / `+141.09 MiB` with `ggml-base.bin`).
 4. **Verification:** run the acceptance steps in [docs/qa/BETA0_CHECKLIST.md](docs/qa/BETA0_CHECKLIST.md) (offline first launch in [tools/beta0-sandbox.wsb](tools/beta0-sandbox.wsb), online clip test in [tools/beta0-sandbox-online.wsb](tools/beta0-sandbox-online.wsb), plus host PC) and share [docs/qa/BETA_GUIDE_ID.md](docs/qa/BETA_GUIDE_ID.md) with testers.
 
@@ -103,7 +103,7 @@ During beta/MVP, no telemetry or crash data is uploaded automatically over the n
 ## Target repo layout
 
 ```
-clipper-helper/
+klypwise/
 ├─ AGENTS.md
 ├─ README.md
 ├─ docs/

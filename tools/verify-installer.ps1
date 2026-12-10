@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-Verifies the SHA-256 checksum of the ClipperHelper Windows installer against SHA256SUMS.txt.
+Verifies the SHA-256 checksum of the Klypwise Windows installer against SHA256SUMS.txt.
 
 .DESCRIPTION
-Place this script in the same folder as SHA256SUMS.txt and the ClipperHelper NSIS installer (.exe),
+Place this script in the same folder as SHA256SUMS.txt and the Klypwise NSIS installer (.exe),
 or pass explicit -InstallerPath / -ChecksumFile parameters.
 
 Compatible with Windows PowerShell 5.1 and PowerShell 7+.
@@ -34,7 +34,7 @@ if (-not (Test-Path -LiteralPath $ChecksumFile)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($InstallerPath)) {
-  $candidates = Get-ChildItem -LiteralPath $baseDir -Filter 'ClipperHelper*_x64-setup.exe' -File |
+  $candidates = Get-ChildItem -LiteralPath $baseDir -Filter 'Klypwise*_x64-setup.exe' -File |
     Sort-Object Name -Descending
   if ($candidates.Count -eq 0) {
     $candidates = Get-ChildItem -LiteralPath $baseDir -Filter '*.exe' -File |

@@ -2,8 +2,8 @@
 /**
  * tools/src/check-manifest-sequence.js
  *
- * Compares CLIPPER_MIN_MANIFEST_SEQUENCE against the latest signed manifest sequence
- * and exits non-zero if CLIPPER_MIN_MANIFEST_SEQUENCE is unset, invalid, < 1, or lower
+ * Compares KLYPWISE_MIN_MANIFEST_SEQUENCE against the latest signed manifest sequence
+ * and exits non-zero if KLYPWISE_MIN_MANIFEST_SEQUENCE is unset, invalid, < 1, or lower
  * than the signed manifest sequence (ARCHITECTURE §13, SECURITY §10).
  */
 
@@ -16,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_MANIFEST_PATH = path.resolve(__dirname, '../dev-fixtures/manifest.json');
 
 export function checkManifestSequence({
-  minSequenceEnv = process.env.CLIPPER_MIN_MANIFEST_SEQUENCE,
+  minSequenceEnv = process.env.KLYPWISE_MIN_MANIFEST_SEQUENCE,
   manifestPath = DEFAULT_MANIFEST_PATH,
 } = {}) {
   if (
@@ -26,7 +26,7 @@ export function checkManifestSequence({
   ) {
     return {
       ok: false,
-      error: 'CLIPPER_MIN_MANIFEST_SEQUENCE is unset or empty.',
+      error: 'KLYPWISE_MIN_MANIFEST_SEQUENCE is unset or empty.',
     };
   }
 
@@ -34,7 +34,7 @@ export function checkManifestSequence({
   if (!Number.isInteger(parsedMin) || parsedMin < 1) {
     return {
       ok: false,
-      error: `CLIPPER_MIN_MANIFEST_SEQUENCE must be an integer >= 1, got '${minSequenceEnv}'.`,
+      error: `KLYPWISE_MIN_MANIFEST_SEQUENCE must be an integer >= 1, got '${minSequenceEnv}'.`,
     };
   }
 
@@ -93,7 +93,7 @@ export function checkManifestSequence({
       ok: false,
       minSequence: parsedMin,
       manifestSequence: manifestSeq,
-      error: `CLIPPER_MIN_MANIFEST_SEQUENCE (${parsedMin}) is lower than latest signed manifest sequence (${manifestSeq}). Raise CLIPPER_MIN_MANIFEST_SEQUENCE to at least ${manifestSeq}.`,
+      error: `KLYPWISE_MIN_MANIFEST_SEQUENCE (${parsedMin}) is lower than latest signed manifest sequence (${manifestSeq}). Raise KLYPWISE_MIN_MANIFEST_SEQUENCE to at least ${manifestSeq}.`,
     };
   }
 
@@ -120,6 +120,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
     process.exit(1);
   }
   console.log(
-    `[check-manifest-sequence] OK: CLIPPER_MIN_MANIFEST_SEQUENCE (${result.minSequence}) >= manifest sequence (${result.manifestSequence})`
+    `[check-manifest-sequence] OK: KLYPWISE_MIN_MANIFEST_SEQUENCE (${result.minSequence}) >= manifest sequence (${result.manifestSequence})`
   );
 }

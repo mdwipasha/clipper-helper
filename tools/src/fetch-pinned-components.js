@@ -42,7 +42,7 @@ export const PINNED_COMPONENTS = {
     version: 'n9.0.2-58-g8c7ef49002-20261119',
     url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-19-12-39/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip',
     mirrors: [
-      `https://github.com/${process.env.CLIPPER_MANIFEST_OWNER || 'mdwipasha'}/clipper-helper-releases/releases/download/ffmpeg-n9.0.2-20261119/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip`,
+      `https://github.com/${process.env.KLYPWISE_MANIFEST_OWNER || 'mdwipasha'}/klypwise-releases/releases/download/ffmpeg-n9.0.2-20261119/ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip`,
     ],
     cacheName: 'ffmpeg-n9.0.2-58-g8c7ef49002-win64-lgpl-shared-9.0.zip',
     sha256: '1fdb837def412ad7cc019874b6310156f40179bd30df58d041a82413f800a331',
@@ -326,7 +326,7 @@ async function ensureVerifiedFile(item, cacheDir) {
     console.log(`  [download] ${url}`);
     try {
       const resp = await fetch(url, {
-        headers: { 'User-Agent': 'ClipperHelper-FetchPinned/1.0' },
+        headers: { 'User-Agent': 'Klypwise-FetchPinned/1.0' },
       });
       if (!resp.ok || !resp.body) {
         lastErr = new Error(`HTTP ${resp.status} downloading ${url}`);
@@ -472,8 +472,8 @@ export async function runFetchPinnedComponents({
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(DEV_KEYS_DIR, { recursive: true });
 
-  // Ensure dev signing keypair matches .dev-keys/clipper-manifest-dev
-  const kid = 'clipper-manifest-dev';
+  // Ensure dev signing keypair matches .dev-keys/klypwise-manifest-dev
+  const kid = 'klypwise-manifest-dev';
   let privKeyPath = path.join(DEV_KEYS_DIR, `${kid}.priv.hex`);
   if (!fs.existsSync(privKeyPath)) {
     const generated = generateDevKeyPair(kid, DEV_KEYS_DIR);
@@ -713,7 +713,7 @@ export async function populateBundledResources({
   resourcesDir = path.join(REPO_ROOT, 'apps', 'desktop', 'src-tauri', 'resources'),
   cacheDir = path.join(DEFAULT_OUT_DIR, 'pinned-cache'),
   includeBaseModel = false,
-  owner = process.env.CLIPPER_MANIFEST_OWNER || 'mdwipasha',
+  owner = process.env.KLYPWISE_MANIFEST_OWNER || 'mdwipasha',
 } = {}) {
   fs.mkdirSync(cacheDir, { recursive: true });
   for (const sub of ['components', 'models', 'licenses']) {
@@ -797,11 +797,11 @@ export async function populateBundledResources({
   fs.writeFileSync(
     path.join(ffmpegLicDir, 'SOURCE_OFFER.txt'),
     [
-      'ClipperHelper FFmpeg LGPLv3 Written Offer & Source Reference',
+      'Klypwise FFmpeg LGPLv3 Written Offer & Source Reference',
       `Version: ${PINNED_COMPONENTS.ffmpegLgplZip.version}`,
       'Upstream Source Tarball: https://ffmpeg.org/releases/ffmpeg-9.0.tar.xz',
-      `Mirrored Releases Repo: https://github.com/${owner}/clipper-helper-releases/releases/tag/ffmpeg-n9.0.2-20261119`,
-      'Replace Binary Rights (LGPLv3 section 6): Set CLIPPER_FFMPEG_PATH to any compatible LGPL/custom ffmpeg.exe directory; custom override takes highest precedence.',
+      `Mirrored Releases Repo: https://github.com/${owner}/klypwise-releases/releases/tag/ffmpeg-n9.0.2-20261119`,
+      'Replace Binary Rights (LGPLv3 section 6): Set KLYPWISE_FFMPEG_PATH to any compatible LGPL/custom ffmpeg.exe directory; custom override takes highest precedence.',
       '',
     ].join('\n'),
     'utf8'

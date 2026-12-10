@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Smoke-tests a bundled ClipperHelper NSIS installer on Windows:
+Smoke-tests a bundled Klypwise NSIS installer on Windows:
 checks size budget, runs silent install (/S /D=...), verifies all bundled
 resources + licenses/, measures install footprint, and verifies clean silent uninstall (/S).
 #>
@@ -47,7 +47,7 @@ if ([string]::IsNullOrWhiteSpace($TempDir)) {
   $TempDir = [System.IO.Path]::GetTempPath()
 }
 $smokeId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-$installDir = Join-Path $TempDir "clipper-nsis-smoke-$smokeId"
+$installDir = Join-Path $TempDir "klypwise-nsis-smoke-$smokeId"
 if (Test-Path -LiteralPath $installDir) {
   Remove-Item -Recurse -Force -LiteralPath $installDir
 }
@@ -58,7 +58,7 @@ if ($installProc.ExitCode -ne 0) {
 }
 
 $requiredFiles = @(
-  'clipper-helper-desktop.exe',
+  'klypwise-desktop.exe',
   'uninstall.exe',
   'resources\models\ggml-small-q5_1.bin',
   'resources\components\yt-dlp\2026.10.26\yt-dlp.exe',

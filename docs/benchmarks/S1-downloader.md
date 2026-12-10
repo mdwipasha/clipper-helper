@@ -1,3 +1,5 @@
+> *Written before the rename from ClipperHelper to Klypwise.*
+
 # Spike S1 Benchmark & Decision: Downloader & JS Runtime
 
 **Status:** Completed  

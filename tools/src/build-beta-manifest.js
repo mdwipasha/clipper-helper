@@ -6,7 +6,7 @@
  * BtbN LGPLv3 FFmpeg runtime package + LGPL compliance files, keeps upstream URLs for
  * yt-dlp / qjs / whisper-cli / Whisper & Silero models, prompts for the offline production
  * private key path (outside repo), signs exact manifest bytes -> `manifest.json.sig`,
- * and writes an upload set + instructions for `<owner>/clipper-helper-releases`.
+ * and writes an upload set + instructions for `<owner>/klypwise-releases`.
  */
 
 import * as crypto from 'node:crypto';
@@ -60,7 +60,7 @@ async function ensureCachedArtifact(item, cacheDir) {
 
   console.log(`[build-beta-manifest] Downloading pinned upstream ${item.cacheName}...`);
   const resp = await fetch(item.url, {
-    headers: { 'User-Agent': 'ClipperHelper-BetaManifest/1.0' },
+    headers: { 'User-Agent': 'Klypwise-BetaManifest/1.0' },
   });
   if (!resp.ok || !resp.body) {
     throw new Error(`Failed to fetch ${item.url}: HTTP ${resp.status}`);
@@ -105,7 +105,7 @@ export async function buildBetaManifestBundle({
   componentOverrides,
 }) {
   if (!owner || !String(owner).trim()) {
-    throw new Error('Missing GitHub --owner for clipper-helper-releases URLs.');
+    throw new Error('Missing GitHub --owner for klypwise-releases URLs.');
   }
   if (!keyPath || !fs.existsSync(keyPath)) {
     throw new Error(`Production signing private key not found: ${keyPath}`);
@@ -143,7 +143,7 @@ export async function buildBetaManifestBundle({
     const baseStat = await statUpstream(PINNED_COMPONENTS.whisperModelBase);
     const smallStat = await statUpstream(PINNED_COMPONENTS.whisperModelSmallQ5_1);
 
-    // 1. Repackage clean FFmpeg LGPL runtime zip for mirroring in clipper-helper-releases
+    // 1. Repackage clean FFmpeg LGPL runtime zip for mirroring in klypwise-releases
     const ffmpegRawEntries = readZipEntries(fs.readFileSync(ffmpegStat.filePath));
     const ffmpegSelected = [];
     for (const entry of ffmpegRawEntries) {
@@ -176,18 +176,18 @@ export async function buildBetaManifestBundle({
     fs.writeFileSync(
       path.join(ffmpegReleaseDir, 'SOURCE_OFFER.txt'),
       [
-        'ClipperHelper FFmpeg LGPLv3 Written Offer & Source Reference',
+        'Klypwise FFmpeg LGPLv3 Written Offer & Source Reference',
         `Binary Release Tag: ${FFMPEG_RELEASE_TAG}`,
         `Version: ${PINNED_COMPONENTS.ffmpegLgplZip.version}`,
         `Upstream Source Tarball: ${FFMPEG_SOURCE_URL}`,
-        `Mirrored Releases Repo: https://github.com/${owner}/clipper-helper-releases/releases/tag/${FFMPEG_RELEASE_TAG}`,
+        `Mirrored Releases Repo: https://github.com/${owner}/klypwise-releases/releases/tag/${FFMPEG_RELEASE_TAG}`,
         'Please upload ffmpeg-n9.0.2-58-g8c7ef49002-source.tar.xz alongside ffmpeg.zip.',
         '',
       ].join('\n'),
       'utf8'
     );
 
-    const ffmpegMirrorPrimary = `https://github.com/${owner}/clipper-helper-releases/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg.zip`;
+    const ffmpegMirrorPrimary = `https://github.com/${owner}/klypwise-releases/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg.zip`;
     const whisperEntries = readZipEntries(fs.readFileSync(whisperStat.filePath)).map((entry) => ({
       path: entry.name,
       sha256: computeSha256(entry.data),
@@ -201,7 +201,7 @@ export async function buildBetaManifestBundle({
         platform: 'windows-x86_64',
         url: ffmpegMirrorPrimary,
         mirrors: [
-          `https://github.com/${owner}/clipper-helper-releases/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg.zip`,
+          `https://github.com/${owner}/klypwise-releases/releases/download/${FFMPEG_RELEASE_TAG}/ffmpeg.zip`,
         ],
         size_bytes: ffmpegZipBuf.length,
         sha256: ffmpegZipSha,
@@ -320,8 +320,8 @@ export async function buildBetaManifestBundle({
   fs.writeFileSync(
     instructionsPath,
     [
-      `ClipperHelper Beta Component Manifest Upload Set`,
-      `================================================`,
+      `Klypwise Beta Component Manifest Upload Set`,
+      `============================================`,
       `Channel:  beta`,
       `Sequence: ${nextSequence}`,
       `Key ID:   ${kid}`,
@@ -335,7 +335,7 @@ export async function buildBetaManifestBundle({
       `  Folder: ${manifestReleaseDir}`,
       `  Files:  manifest.json, manifest.json.sig, SHA256SUMS.txt`,
       ``,
-      `Step 3: Raise CLIPPER_MIN_MANIFEST_SEQUENCE=${nextSequence} in release builds if revoking older manifests.`,
+      `Step 3: Raise KLYPWISE_MIN_MANIFEST_SEQUENCE=${nextSequence} in release builds if revoking older manifests.`,
       ``,
     ].join('\n'),
     'utf8'
@@ -385,7 +385,7 @@ if (
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       try {
         const answer = await rl.question(
-          'Enter path to production private key outside repo (e.g. C:\\Users\\You\\ClipperHelper-Keys\\manifest-active.priv.hex): '
+          'Enter path to production private key outside repo (e.g. C:\\Users\\You\\Klypwise-Keys\\manifest-active.priv.hex): '
         );
         keyPath = path.resolve(answer.trim());
       } finally {
