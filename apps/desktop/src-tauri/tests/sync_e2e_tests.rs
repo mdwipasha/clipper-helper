@@ -202,6 +202,10 @@ fn resolve_or_extract_pinned_ffmpeg() -> Option<(PathBuf, PathBuf, Option<PathBu
             let install_root = target_tmp_parent().join("pinned_ffmpeg_ws");
             let ff_ver = ff_entry.version.clone();
             if let Some(res) = std::thread::spawn(move || {
+                // Clean any cached/leftover workspace (e.g., from Swatinem/rust-cache target/)
+                if install_root.exists() {
+                    let _ = std::fs::remove_dir_all(&install_root);
+                }
                 let ws = security::ensure_workspace_with_root(&install_root).expect("ensure ws");
                 let store = LocalStore::open(&ws.join("klypwise.db")).expect("open sqlite");
                 let in_use = InUseRegistry::new();
